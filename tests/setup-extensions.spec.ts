@@ -402,7 +402,7 @@ test("native settings import previews changes and custom LSP configuration prese
 }) => {
   await nativeFixture(page);
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+,`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
   const settings = page.getByRole("dialog", {
     name: "Preferences",
     exact: true,
