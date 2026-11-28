@@ -14,7 +14,6 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { test, expect } from "@playwright/test";
-const mod = process.platform === "darwin" ? "Meta" : "Control";
 test("the Settings dialog stays mounted when its placeholders load", async ({
   page,
 }) => {
@@ -30,7 +29,7 @@ test("the Settings dialog stays mounted when its placeholders load", async ({
     },
   );
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+,`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Preferences", exact: true });
   try {
     await expect(dialog.getByLabel("Loading settings")).toBeVisible();
@@ -52,7 +51,7 @@ test("color wheel adjusts hue, saturation and brightness and saves the selection
   page,
 }) => {
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+,`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
   await page
     .getByRole("button", { name: "Custom accent color", exact: true })
     .click();
@@ -77,7 +76,7 @@ test("settings pages reverse direction with progressive blur and modals animate 
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+,`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "Preferences", exact: true });
   await expect(modal.getByRole("tab", { name: "Appearance" })).toBeVisible();
   for (const [category, destination] of [
