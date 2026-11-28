@@ -27,12 +27,31 @@ test("Linux wheel distance follows cadence and settles without a momentum tail",
   await page.goto("/?playground=1");
   const tree = page.locator(".file-tree");
   await expect(tree.locator(".tree-file").first()).toBeVisible();
-  const result = await tree.evaluate(async (el) => {
+  const result = await tree.evaluate((el) => {
     el.style.maxHeight = "40px";
     const spacer = document.createElement("div");
     spacer.style.minHeight = "800px";
     el.append(spacer);
     const step = Math.trunc(outerHeight ** (2 / 3));
+    const requestFrame = window.requestAnimationFrame;
+    const cancelFrame = window.cancelAnimationFrame;
+    const clock = performance.now;
+    let time = performance.now();
+    let frameId = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    window.requestAnimationFrame = (callback) => {
+      frames.set(++frameId, callback);
+      return frameId;
+    };
+    window.cancelAnimationFrame = (id) => frames.delete(id);
+    performance.now = () => time;
+    const paint = (elapsed: number) => {
+      time += elapsed;
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback(time);
+      return el.scrollTop;
+    };
     const send = (
       deltaY: number,
       ticks: number,
@@ -47,53 +66,51 @@ test("Linux wheel distance follows cadence and settles without a momentum tail",
       Object.defineProperty(event, "timeStamp", { value: timestamp });
       return !el.dispatchEvent(event);
     };
-    const animated = send(step, -120);
-    const start = el.scrollTop;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const single = el.scrollTop;
-    const gestureStart = performance.now() + 150;
-    send(step, -120, gestureStart);
-    const accumulated = send(step, -120, gestureStart + 14);
-    const fastStart = el.scrollTop;
-    const burstFrames = [];
-    for (let i = 0; i < 3; i++) {
-      await new Promise(requestAnimationFrame);
-      burstFrames.push(el.scrollTop);
+    try {
+      const animated = send(step, -120);
+      const start = el.scrollTop;
+      const single = paint(100);
+      const gestureStart = performance.now() + 150;
+      send(step, -120, gestureStart);
+      const accumulated = send(step, -120, gestureStart + 14);
+      const fastStart = el.scrollTop;
+      const burstFrames = [paint(16), paint(16), paint(16)];
+      const fastDistance = el.scrollTop - single;
+      send(-step, 120, gestureStart + 30);
+      paint(16);
+      const reversed = paint(65);
+      const settled = paint(65);
+      el.scrollTop = single;
+      send(step, -120, gestureStart + 300);
+      send(step, -120, gestureStart + 380);
+      paint(16);
+      const slowDistance = paint(90) - single;
+      el.scrollTop = 0;
+      const fineWheel = send(step / 4, -30, gestureStart + 600);
+      const fineDistance = paint(70);
+      const precise = send(5.25, -14);
+      const preciseWholeTick = send(40, -120);
+      return {
+        animated,
+        accumulated,
+        start,
+        single,
+        fastStart,
+        burstFrames,
+        fastDistance,
+        slowDistance,
+        reversed,
+        settled,
+        fineWheel,
+        fineDistance,
+        precise,
+        preciseWholeTick,
+      };
+    } finally {
+      window.requestAnimationFrame = requestFrame;
+      window.cancelAnimationFrame = cancelFrame;
+      performance.now = clock;
     }
-    await new Promise((resolve) => setTimeout(resolve, 45));
-    const fastDistance = el.scrollTop - single;
-    send(-step, 120, gestureStart + 30);
-    await new Promise((resolve) => setTimeout(resolve, 65));
-    const reversed = el.scrollTop;
-    await new Promise((resolve) => setTimeout(resolve, 65));
-    const settled = el.scrollTop;
-    el.scrollTop = single;
-    send(step, -120, gestureStart + 300);
-    send(step, -120, gestureStart + 380);
-    await new Promise((resolve) => setTimeout(resolve, 90));
-    const slowDistance = el.scrollTop - single;
-    el.scrollTop = 0;
-    const fineWheel = send(step / 4, -30, gestureStart + 600);
-    await new Promise((resolve) => setTimeout(resolve, 70));
-    const fineDistance = el.scrollTop;
-    const precise = send(5.25, -14);
-    const preciseWholeTick = send(40, -120);
-    return {
-      animated,
-      accumulated,
-      start,
-      single,
-      fastStart,
-      burstFrames,
-      fastDistance,
-      slowDistance,
-      reversed,
-      settled,
-      fineWheel,
-      fineDistance,
-      precise,
-      preciseWholeTick,
-    };
   });
   expect(result.animated).toBe(true);
   expect(result.accumulated).toBe(true);

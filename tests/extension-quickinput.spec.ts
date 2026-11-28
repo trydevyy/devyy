@@ -129,6 +129,13 @@ async function fixture(page: Page) {
     await page.exposeFunction("quickInputRequest", request);
     await page.addInitScript(() => {
       let serial = 0;
+      window.addEventListener(
+        "devyy-extensions-changed",
+        () => {
+          document.documentElement.dataset.fixtureExtensionsReady = "true";
+        },
+        { once: true },
+      );
       Object.assign(window, {
         isTauri: true,
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
@@ -171,6 +178,10 @@ async function fixture(page: Page) {
     });
     await page.goto("/");
     await page.locator(".app-body").waitFor();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-fixture-extensions-ready",
+      "true",
+    );
     ready = true;
     return {
       command: <T = unknown>(id: string) =>

@@ -18,6 +18,12 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 async function fixture(page: Page) {
   await page.addInitScript(() => {
     let serial = 0;
+    let hostGeneration = 0;
+    window.addEventListener("devyy-extension-host-ready", () => {
+      document.documentElement.dataset.fixtureHostGeneration = String(
+        ++hostGeneration,
+      );
+    });
     const calls: { method: string; params: Record<string, unknown> }[] = [];
     const opened = new Set<string>();
     const emit = (event: string, payload: Record<string, unknown>) =>
@@ -357,6 +363,14 @@ test("native extension terminals survive renderer initialization and close only 
   page,
 }) => {
   await fixture(page);
+  const hostGeneration = () =>
+    page
+      .locator("html")
+      .evaluate((element) =>
+        Number(element.dataset.fixtureHostGeneration ?? "0"),
+      );
+  await expect.poll(hostGeneration).toBeGreaterThan(0);
+  const initialHost = await hostGeneration();
   await page.locator(".project-title").click();
   await page
     .getByRole("button", { name: "Open another folder…", exact: true })
@@ -364,6 +378,7 @@ test("native extension terminals survive renderer initialization and close only 
   await expect(
     page.getByRole("tab", { name: "main.rs", exact: true }),
   ).toBeVisible();
+  await expect.poll(hostGeneration).toBeGreaterThan(initialHost);
   await page.evaluate(() =>
     window.dispatchEvent(
       new CustomEvent("devyy-extension-event", {
@@ -407,16 +422,6 @@ test("native extension terminals survive renderer initialization and close only 
       ),
     ),
   ).toBe(false);
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent("devyy-extension-event", {
-        detail: {
-          event: "terminalShow",
-          payload: { id: "fixture.native-terminal" },
-        },
-      }),
-    ),
-  );
   await page
     .getByRole("button", { name: "Close Native extension shell", exact: true })
     .click();
