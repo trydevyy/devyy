@@ -1821,7 +1821,11 @@ test("global full workspace access takes effect after consent", async ({
   page,
 }) => {
   await fixture(page);
-  await page.keyboard.press(`${mod}+o`);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: /Open a project/ })
+    .last()
+    .click();
   await expect(page.locator(".code-editor .cm-content:visible")).toContainText(
     "fn main()",
   );
@@ -1857,7 +1861,11 @@ test("workspace access requires consent and agent proposals are reviewed before 
   page,
 }) => {
   await fixture(page);
-  await page.keyboard.press(`${mod}+o`);
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: /Open a project/ })
+    .last()
+    .click();
   await expect(page.locator(".code-editor .cm-content:visible")).toContainText(
     "fn main()",
   );
