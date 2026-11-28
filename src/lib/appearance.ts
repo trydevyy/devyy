@@ -146,10 +146,9 @@ export function useAppearance(
       "--overlay-opacity",
       String(vibrancy ? 1 - settings.overlayTransparency / 100 : 1),
     );
-    root.style.setProperty(
-      "--glass-blur",
-      `${vibrancy ? settings.glassBlur : 0}px`,
-    );
+    const blur = vibrancy ? settings.glassBlur : 0;
+    root.toggleAttribute("data-glass-blur", blur > 0);
+    root.style.setProperty("--glass-blur", `${blur}px`);
     root.style.setProperty(
       "--duration",
       settings.animationSpeed === "instant"

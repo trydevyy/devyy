@@ -15,9 +15,15 @@
 
 import { toast } from "sonner";
 import { useSyncExternalStore } from "react";
-import { invoke, listen, native, clearLanguageServers } from "./native";
+import {
+  invoke,
+  listen,
+  native,
+  clearLanguageServers,
+  hasStartingOrRunningServer,
+} from "./native";
 import { allExtensions } from "./extensions";
-import { refreshLanguageServers } from "./languageServers";
+import { readLanguageServers, refreshLanguageServers } from "./languageServers";
 function extensionNotice(message: string, kind: string) {
   if (kind !== "warning" && kind !== "error") return false;
   toast[kind](message, { id: `extension:${kind}:${message}` });
@@ -102,11 +108,19 @@ let snapshot = {
 };
 let subscribed: Promise<void> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
+let hostGeneration = 0;
 let started = false;
 const languages = new Map<string, Promise<void>>();
+let publishTimer: ReturnType<typeof setTimeout> | undefined;
 function publish() {
   snapshot = { ...snapshot, revision: snapshot.revision + 1 };
   subscribers.forEach((fn) => fn());
+}
+function publishSoon() {
+  publishTimer ??= setTimeout(() => {
+    publishTimer = undefined;
+    publish();
+  }, 32);
 }
 function subscribeSnapshot(fn: () => void) {
   subscribers.add(fn);
@@ -314,7 +328,7 @@ async function subscribe() {
           ...snapshot.treeVersions,
           [id]: (snapshot.treeVersions[id] ?? 0) + 1,
         };
-        publish();
+        publishSoon();
       } else if (message.event === "statusBar") {
         if (typeof p.key !== "string" || !p.key) return;
         if (p.visible !== false && (p.severity === 1 || p.severity === 2)) {
@@ -335,7 +349,7 @@ async function subscribe() {
             visible?: boolean;
           },
         );
-        publish();
+        publishSoon();
       } else if (message.event === "statusMessage") {
         snapshot = {
           ...snapshot,
@@ -360,7 +374,7 @@ async function subscribe() {
         const key = String(p.key);
         if (!Object.is(snapshot.contexts[key], p.value)) {
           snapshot.contexts = { ...snapshot.contexts, [key]: p.value };
-          publish();
+          publishSoon();
         }
       } else if (message.event === "webview") {
         snapshot.webviews = [
@@ -394,13 +408,11 @@ async function subscribe() {
     },
   ).then(() => {}));
 }
-export async function syncExtensionHost(
-  after: Promise<unknown> = Promise.resolve(),
-) {
+export async function syncExtensionHost() {
+  const generation = ++hostGeneration;
   const work = queue
     .catch(() => {})
     .then(async () => {
-      await after;
       await subscribe();
       await invoke("lsp_stop");
       clearLanguageServers();
@@ -436,6 +448,41 @@ export async function syncExtensionHost(
       }
       await refreshLanguageServers();
       window.dispatchEvent(new Event("devyy-language-servers-changed"));
+      if (started) {
+        // Workspace scans and eager activation must not hold the document
+        // connection queue. Give onLanguage requests a chance to start first.
+        setTimeout(() => {
+          if (generation !== hostGeneration) return;
+          void hostRequest<ExtensionStatus[]>("activateWorkspace")
+            .then(async (statuses) => {
+              if (generation !== hostGeneration || !statuses) return;
+              snapshot.statuses = statuses;
+              publish();
+              const before = await readLanguageServers();
+              const after = await refreshLanguageServers();
+              if (generation !== hostGeneration) return;
+              const configs = new Map(
+                after.map((config) => [config.language, config]),
+              );
+              if (
+                before.some(
+                  (config) =>
+                    hasStartingOrRunningServer(config.language) &&
+                    JSON.stringify(config) !==
+                      JSON.stringify(configs.get(config.language)),
+                )
+              ) {
+                await invoke("lsp_stop");
+                if (generation !== hostGeneration) return;
+                clearLanguageServers();
+              }
+              window.dispatchEvent(new Event("devyy-language-servers-changed"));
+            })
+            .catch((error) =>
+              console.error("Extension workspace activation failed", error),
+            );
+        }, 0);
+      }
     });
   queue = work;
   return work;

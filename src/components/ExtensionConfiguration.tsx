@@ -158,8 +158,10 @@ function Setting({
           aria-checked={!!value}
           aria-label={name}
           className={`switch ${value ? "on" : ""}`}
-          disabled={busy}
-          onClick={() => void save(!value)}
+          aria-disabled={busy || undefined}
+          onClick={() => {
+            if (!busy) void save(!value);
+          }}
         >
           <span />
         </button>

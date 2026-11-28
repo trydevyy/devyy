@@ -36,8 +36,10 @@ export default function HardwareAcceleration() {
           role="switch"
           aria-label="Hardware acceleration"
           aria-checked={enabled ?? true}
-          disabled={busy || enabled === undefined}
+          disabled={enabled === undefined}
+          aria-disabled={busy || undefined}
           onClick={async () => {
+            if (busy) return;
             setBusy(true);
             try {
               await invoke("set_hardware_acceleration", { enabled: !enabled });

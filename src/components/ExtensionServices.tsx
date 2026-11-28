@@ -18,7 +18,13 @@ import { useConfirm } from "./ui/Confirm";
 import { MotionModalForm, ModalBody, ModalHeader } from "./ui/ModalSurface";
 import { AnimatePresence, useIsPresent } from "motion/react";
 import ModalBackdrop from "./ui/ModalBackdrop";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { readClipboardText, writeClipboardText } from "../lib/clipboard";
@@ -277,30 +283,32 @@ export function ExtensionProgress({
       if (kind === "progressEnd")
         setTasks((old) => old.filter((task) => task.id !== payload.id));
       if (kind === "progressReport")
-        setTasks((old) => {
-          const task = old.find((item) => item.id === payload.id);
-          if (!task) return old;
-          const percent =
-            typeof payload.percent === "number"
-              ? payload.percent
-              : typeof payload.increment === "number"
-                ? (task.percent ?? 0) + payload.increment
-                : task.percent;
-          return [
-            ...old.filter((item) => item.id !== task.id),
-            {
-              ...task,
-              message:
-                typeof payload.message === "string"
-                  ? payload.message
-                  : task.message,
-              percent:
-                percent === undefined
-                  ? undefined
-                  : Math.max(0, Math.min(100, percent)),
-            },
-          ];
-        });
+        startTransition(() =>
+          setTasks((old) => {
+            const task = old.find((item) => item.id === payload.id);
+            if (!task) return old;
+            const percent =
+              typeof payload.percent === "number"
+                ? payload.percent
+                : typeof payload.increment === "number"
+                  ? (task.percent ?? 0) + payload.increment
+                  : task.percent;
+            return [
+              ...old.filter((item) => item.id !== task.id),
+              {
+                ...task,
+                message:
+                  typeof payload.message === "string"
+                    ? payload.message
+                    : task.message,
+                percent:
+                  percent === undefined
+                    ? undefined
+                    : Math.max(0, Math.min(100, percent)),
+              },
+            ];
+          }),
+        );
     };
     const reset = () => setTasks([]);
     window.addEventListener("devyy-extension-event", listener);

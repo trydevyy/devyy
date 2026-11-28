@@ -1812,6 +1812,7 @@ pub async fn ai_account(
     provider_id: String,
     action: String,
     request_id: String,
+    reset_attempt: Option<codex_app::CodexResetAttempt>,
 ) -> Result<Value, String> {
     let p = provider(&app, &state, &provider_id)?;
     let (_guard, mut cancel) = job(&state, &request_id, &provider_id)?;
@@ -1828,6 +1829,9 @@ pub async fn ai_account(
             };
         }
         if p.kind == "chatgpt" {
+            if action == "redeemReset" && !p.enabled {
+                return Err("Enable Codex before redeeming a reset.".into());
+            }
             let _login = if action == "status" {
                 None
             } else {
@@ -1835,13 +1839,13 @@ pub async fn ai_account(
                     state
                         .oauth_login
                         .try_lock()
-                        .map_err(|_| "Another sign-in is in progress.")?,
+                        .map_err(|_| "Another Codex account change is in progress.")?,
                 )
             };
             if action == "logout" {
                 state.cancel_provider(&provider_id, &request_id);
             }
-            return codex_app::account(&app, &p, &action, &request_id).await;
+            return codex_app::account(&app, &p, &action, &request_id, reset_attempt).await;
         }
         if p.kind == "claude" {
             if !["login", "logout", "status"].contains(&action.as_str()) {

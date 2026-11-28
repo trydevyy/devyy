@@ -40,6 +40,16 @@ import {
 import { invoke, native } from "../lib/native";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import AIProviderIcon from "./AIProviderIcon";
+import { useConfirm } from "./ui/Confirm";
+
+const codexResetAttempts = new Map<string, string>();
+const resetResults = {
+  reset: "Codex usage reset redeemed.",
+  alreadyRedeemed: "Codex usage reset redeemed.",
+  nothingToReset: "No Codex usage window is currently eligible for a reset.",
+  noCredit: "No Codex resets are available on this account.",
+} as const;
+
 type SpendingBudget = {
   limit: number | null;
   remaining: number | null;
@@ -316,10 +326,17 @@ export default function AIUsage({
   onClose: () => void;
 }) {
   const present = useIsPresent();
+  const confirm = useConfirm();
+  const redeeming = useRef(false);
   const state = useAI(),
     [filter, setFilter] = useState(providerId ?? "all"),
     [tab, setTab] = useState("limits"),
     [busy, setBusy] = useState(false),
+    [resetting, setResetting] = useState(false),
+    [resetNotice, setResetNotice] = useState<{
+      accountId: string;
+      text: string;
+    }>(),
     [errors, setErrors] = useState<Record<string, string>>({}),
     [now, setNow] = useState(Date.now()),
     [keyUsage, setKeyUsage] = useState<
@@ -350,6 +367,7 @@ export default function AIUsage({
     const previous = document.activeElement as HTMLElement;
     dialog.current?.querySelector<HTMLElement>("select,button")?.focus();
     const key = (event: KeyboardEvent) => {
+      if (document.querySelector('.devyy-confirm[data-state="open"]')) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -461,6 +479,49 @@ export default function AIUsage({
     setNow(Date.now());
     setBusy(false);
   }
+
+  async function redeemReset(provider: AIProvider, accountId: string) {
+    if (redeeming.current) return;
+    redeeming.current = true;
+    try {
+      if (
+        !(await confirm({
+          title: "Redeem a Codex usage reset?",
+          description:
+            "Codex will use one banked reset if a usage window is eligible. This cannot be undone.",
+          confirmLabel: "Redeem reset",
+        }))
+      )
+        return;
+      setResetting(true);
+      setResetNotice(undefined);
+      const idempotencyKey =
+        codexResetAttempts.get(accountId) ?? newRequestId();
+      codexResetAttempts.set(accountId, idempotencyKey);
+      const result = await aiAccount(
+        provider.id,
+        "redeemReset",
+        newRequestId(),
+        {
+          accountId,
+          idempotencyKey,
+        },
+      );
+      const outcome = result.resetOutcome as keyof typeof resetResults;
+      if (!Object.hasOwn(resetResults, outcome))
+        throw new Error(
+          "Codex did not confirm the reset. Retry to check the same redemption.",
+        );
+      codexResetAttempts.delete(accountId);
+      setResetNotice({ accountId, text: resetResults[outcome] });
+    } catch (error) {
+      setResetNotice({ accountId, text: String(error) });
+    } finally {
+      setResetting(false);
+      redeeming.current = false;
+    }
+  }
+
   const animation = useDialogMotion();
   const Surface = embedded ? "div" : MotionModalSurface;
   const Body = embedded ? "div" : ModalBody;
@@ -497,7 +558,7 @@ export default function AIUsage({
         aria-label="Refresh AI usage"
         onClick={() => void refresh()}
         title="Check connections and supported live budgets"
-        disabled={busy || !native || !refreshable.length}
+        disabled={busy || resetting || !native || !refreshable.length}
       >
         <RefreshCw size={15} />
       </button>
@@ -579,7 +640,23 @@ export default function AIUsage({
                   : account?.loggedIn
                     ? account
                     : undefined
-              ) as Record<string, unknown> | undefined;
+              ) as Record<string, unknown> | undefined,
+              accountId =
+                typeof identity?.clientId === "string" ? identity.clientId : "",
+              resets =
+                (
+                  account?.limits as
+                    | {
+                        rateLimitResetCredits?: { availableCount?: number };
+                      }
+                    | undefined
+                )?.rateLimitResetCredits?.availableCount ?? 0,
+              codex = isChatGPTAccount(provider.kind),
+              usageUrl = codex
+                ? "https://chatgpt.com/settings/usage"
+                : provider.kind === "claude"
+                  ? "https://claude.ai/settings/usage"
+                  : undefined;
             return (
               <section
                 className={`ai-usage-provider${tab === "limits" ? "" : " ai-usage-breakdown-row"}`}
@@ -742,7 +819,7 @@ export default function AIUsage({
                     {identity && (
                       <div className="ai-usage-account">
                         <AIProviderIcon kind={provider.kind} />
-                        <span>
+                        <span className="ai-usage-identity">
                           <strong>
                             {String(
                               identity.email ??
@@ -760,17 +837,42 @@ export default function AIUsage({
                             )}
                           </small>
                         </span>
-                        <button
-                          onClick={() =>
-                            void openUrl(
-                              isChatGPTAccount(provider.kind)
-                                ? "https://chatgpt.com/settings/usage"
-                                : "https://claude.ai",
-                            ).catch(() => {})
-                          }
-                        >
-                          Manage account <ExternalLink size={12} />
-                        </button>
+                        <div className="ai-usage-account-actions">
+                          {codex && accountId && native && resets > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy || resetting}
+                              onClick={() =>
+                                void redeemReset(provider, accountId)
+                              }
+                            >
+                              Redeem reset ({resets})
+                            </button>
+                          )}
+                          {usageUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void openUrl(usageUrl).catch((error) =>
+                                  setErrors((current) => ({
+                                    ...current,
+                                    [provider.id]: String(error),
+                                  })),
+                                )
+                              }
+                            >
+                              {codex
+                                ? "Manage usage"
+                                : "Check resets on Claude"}{" "}
+                              <ExternalLink size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {accountId && resetNotice?.accountId === accountId && (
+                      <div className="ai-quota-unavailable" role="status">
+                        {resetNotice.text}
                       </div>
                     )}
                   </>

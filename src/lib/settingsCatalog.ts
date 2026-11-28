@@ -275,8 +275,7 @@ export const controls: SettingControl[] = [
     category: "appearance",
     section: "Glass",
     label: "Menu transparency",
-    description:
-      "One glass material for settings, search, dialogs, and context menus.",
+    description: "Adjust how much shows through menus and dialog surfaces.",
     keywords: "opacity overlay modal popup",
     type: "range",
     min: 0,
@@ -289,7 +288,7 @@ export const controls: SettingControl[] = [
     category: "appearance",
     section: "Glass",
     label: "Glass softness",
-    description: "Blur the content beneath menus and dialogs.",
+    description: "Blur the workbench behind dialogs and context menus.",
     keywords: "blur frosting translucent popup",
     type: "range",
     min: 0,

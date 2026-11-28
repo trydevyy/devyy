@@ -38,6 +38,9 @@ export function documentCapabilities(path: string) {
   return capabilities.get(documents.get(path)?.language ?? "");
 }
 const ready = new Map<string, Promise<void>>();
+export function hasStartingOrRunningServer(language: string) {
+  return ready.has(language);
+}
 const documents = new Map<
   string,
   { uri: string; version: number; language: string; updates: Promise<void> }

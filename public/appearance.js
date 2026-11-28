@@ -43,10 +43,9 @@ try {
     "--overlay-opacity",
     String(glass ? 1 - clamp(saved.overlayTransparency, 26, 75) / 100 : 1),
   );
-  root.style.setProperty(
-    "--glass-blur",
-    `${glass ? clamp(saved.glassBlur, 24, 40) : 0}px`,
-  );
+  const blur = glass ? clamp(saved.glassBlur, 24, 40) : 0;
+  root.toggleAttribute("data-glass-blur", blur > 0);
+  root.style.setProperty("--glass-blur", `${blur}px`);
   root.style.setProperty(
     "--duration",
     saved.animationSpeed === "instant"

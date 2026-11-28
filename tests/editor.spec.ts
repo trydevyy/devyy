@@ -257,6 +257,8 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
         vibrancy: true,
         windowTransparency: 90,
         editorTransparency: 50,
+        overlayTransparency: 26,
+        glassBlur: 24,
       }),
     );
     Object.assign(window, {
@@ -290,6 +292,12 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
     "background-color",
     "rgba(34, 35, 37, 0.5)",
   );
+  const chromeClip = () =>
+    page
+      .locator(".workbench")
+      .evaluate((el) => getComputedStyle(el, "::before").clipPath);
+  const editorCutout = await chromeClip();
+  expect(editorCutout).toMatch(/^path\(/);
   await expect(page.locator(".sidebar")).toHaveCSS(
     "transition-property",
     "none",
@@ -303,21 +311,33 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
     exact: true,
   });
   const opening = await preferences.evaluate(async (button) => {
+    const editor = document.querySelector(".editor-surface")!;
+    const workbench = document.querySelector(".workbench")!;
+    const color = getComputedStyle(editor).backgroundColor;
+    const clip = getComputedStyle(workbench, "::before").clipPath;
     (button as HTMLButtonElement).click();
     const end = performance.now() + 300;
     let transformed = false;
     let appeared = false;
+    let editorMaterialChanged = false;
     while (performance.now() < end) {
       await new Promise(requestAnimationFrame);
+      editorMaterialChanged ||=
+        getComputedStyle(editor).backgroundColor !== color ||
+        getComputedStyle(workbench, "::before").clipPath !== clip;
       const modal = document.querySelector(".settings-modal");
       if (modal) {
         appeared = true;
         transformed ||= getComputedStyle(modal).transform !== "none";
       }
     }
-    return { appeared, transformed };
+    return { appeared, transformed, editorMaterialChanged };
   });
-  expect(opening).toEqual({ appeared: true, transformed: false });
+  expect(opening).toEqual({
+    appeared: true,
+    transformed: false,
+    editorMaterialChanged: false,
+  });
   await expect(page.locator(".preferences-backdrop")).toHaveCSS(
     "backdrop-filter",
     "none",
@@ -333,9 +353,29 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
   await expect(vibrancy).toBeChecked();
   const opacity = page.getByRole("slider", { name: "Window transparency" });
   await expect(opacity).toBeEnabled();
-  await expect(
-    page.getByRole("slider", { name: "Glass softness" }),
-  ).toHaveCount(0);
+  const softness = page.getByRole("slider", { name: "Glass softness" });
+  const backdrop = page.locator(".preferences-backdrop");
+  const workbench = page.locator(".workbench");
+  await expect(workbench).toHaveCSS("transition-property", "--workbench-blur");
+  const modal = page.locator(".settings-modal");
+  const editor = page.locator(".editor-surface");
+  await expect(softness).toBeEnabled();
+  await expect(workbench).toHaveCSS("filter", "blur(24px)");
+  await expect(editor).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect.poll(chromeClip).toBe(editorCutout);
+  await expect(editor).toHaveCSS("background-color", "rgba(34, 35, 37, 0.5)");
+  await expect(backdrop).toHaveCSS("background-color", "rgba(27, 28, 30, 0.5)");
+  await expect(modal).toHaveCSS("background-color", "rgba(27, 28, 30, 0.74)");
+  await page.getByRole("slider", { name: "Menu transparency" }).press("End");
+  await expect(modal).toHaveCSS("background-color", "rgba(27, 28, 30, 0.25)");
+  await expect(workbench).toHaveCSS("filter", "blur(24px)");
+  await expect(backdrop).toHaveCSS("background-color", "rgba(27, 28, 30, 0.5)");
+  await softness.press("Home");
+  await expect(workbench).toHaveCSS("filter", "blur(0px)");
+  await expect.poll(chromeClip).toMatch(/^path\(/);
+  await expect(editor).toHaveCSS("background-color", "rgba(34, 35, 37, 0.5)");
+  await softness.press("End");
+  await expect(workbench).toHaveCSS("filter", "blur(40px)");
   await expect(page.locator(".settings-modal")).toHaveCSS(
     "backdrop-filter",
     "none",
@@ -361,6 +401,11 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
     "rgb(34, 35, 37)",
   );
   await expect(opacity).toBeDisabled();
+  await expect(workbench).toHaveCSS("filter", "blur(0px)");
+  await expect(backdrop).toHaveCSS(
+    "background-color",
+    "rgba(27, 28, 30, 0.66)",
+  );
   await page.evaluate(() =>
     window.dispatchEvent(new Event("finish-native-appearance")),
   );
@@ -406,6 +451,34 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
     "will-change",
     "auto",
   );
+  await page.getByRole("button", { name: "Close preferences" }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(workbench).toHaveCSS("filter", "blur(0px)");
+  await expect(editor).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+  await expect.poll(chromeClip).toMatch(/^path\(/);
+  await page.keyboard.press("Control+p");
+  await expect(page.getByRole("dialog", { name: "Go to file" })).toBeVisible();
+  await expect(workbench).toHaveCSS("filter", "blur(40px)");
+  await expect(editor).toHaveCSS("background-color", "rgba(34, 35, 37, 0.5)");
+  await expect.poll(chromeClip).toBe(editorCutout);
+  await page.keyboard.press("Escape");
+  await expect(workbench).toHaveCSS("filter", "blur(0px)");
+  await page
+    .getByRole("tab", { name: "main.rs", exact: true })
+    .click({ button: "right" });
+  await expect(page.locator(".context-menu")).toHaveCSS(
+    "background-color",
+    /^color\(srgb .* \/ 0\.25\)$/,
+  );
+  await expect(
+    page.locator("svg[data-context-glass] feGaussianBlur"),
+  ).toHaveAttribute("stdDeviation", "40");
+  await expect(page.locator(".devyy")).toHaveCSS(
+    "filter",
+    /devyy-context-glass/,
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".devyy")).toHaveCSS("filter", "none");
 });
 
 test("system accessibility preferences override decorative effects", async ({

@@ -59,8 +59,11 @@ export default function AIGlobalAccess() {
         className={`switch ${full ? "on" : ""}`}
         aria-label="Full workspace access by default"
         aria-checked={full === true}
-        disabled={!native || full === undefined || busy}
-        onClick={() => void change()}
+        disabled={!native || full === undefined}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) void change();
+        }}
       >
         <span />
       </button>

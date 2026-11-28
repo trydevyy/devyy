@@ -393,13 +393,7 @@ export default function App() {
     setSetupOpen(false);
   }
   useEffect(() => {
-    let disposed = false;
-    void afterWorkspaceIdle().then(() => {
-      if (!disposed) return initializeExtensions().catch(notify);
-    });
-    return () => {
-      disposed = true;
-    };
+    void initializeExtensions().catch(notify);
   }, []);
   const [breakpoints, setBreakpoints] = useState<Record<string, number[]>>({}),
     [debugSession, setDebugSession] = useState<DebugSession>({
@@ -844,14 +838,23 @@ export default function App() {
     if (!shell || !surface) return;
     const a = shell.getBoundingClientRect(),
       b = surface.getBoundingClientRect();
-    const l = b.left - a.left,
-      t = b.top - a.top,
-      r = b.right - a.left,
-      d = b.bottom - a.top,
-      c = 9;
+    // Overlap the two antialiased edges so the desktop cannot show through
+    // a fractional-pixel gap when WebKit starts filtering the workbench.
+    const overlap = 1;
+    const radius =
+      parseFloat(getComputedStyle(surface).borderTopLeftRadius) || 0;
+    const l = b.left - a.left + overlap,
+      t = b.top - a.top + overlap,
+      r = b.right - a.left - overlap,
+      d = b.bottom - a.top - overlap,
+      c = Math.max(0, Math.min(radius - overlap, (r - l) / 2, (d - t) / 2));
+    const cutout =
+      r > l && d > t
+        ? ` M${l + c} ${t}H${r - c}A${c} ${c} 0 0 1 ${r} ${t + c}V${d - c}A${c} ${c} 0 0 1 ${r - c} ${d}H${l + c}A${c} ${c} 0 0 1 ${l} ${d - c}V${t + c}A${c} ${c} 0 0 1 ${l + c} ${t}Z`
+        : "";
     shell.style.setProperty(
       "--chrome-clip",
-      `path(evenodd, 'M0 0H${a.width}V${a.height}H0Z M${l + c} ${t}H${r - c}Q${r} ${t} ${r} ${t + c}V${d - c}Q${r} ${d} ${r - c} ${d}H${l + c}Q${l} ${d} ${l} ${d - c}V${t + c}Q${l} ${t} ${l + c} ${t}Z')`,
+      `path(evenodd, 'M0 0H${a.width}V${a.height}H0Z${cutout}')`,
     );
   }, []);
   useLayoutEffect(updateChrome, [
@@ -1466,7 +1469,7 @@ export default function App() {
           }))
         : await invoke<Workspace>("open_workspace", { path: chosen });
       if (remoteName) next.name = remoteName;
-      const stopped = Promise.allSettled([invoke("debug_stop")]);
+      void invoke("debug_stop").catch((error) => log(String(error)));
       clearLanguageServers();
       setBreakpoints({});
       setDebugSession({ running: false, path: null, line: null });
@@ -1507,10 +1510,10 @@ export default function App() {
           localStorage.setItem("devyy.recent", JSON.stringify(list));
           return list;
         });
-      const idle = afterWorkspaceIdle();
-      workspaceServices.current = syncExtensionHost(
-        Promise.all([stopped, idle]),
-      ).catch((error) => log(String(error)));
+      workspaceServices.current = initializeExtensions()
+        .catch((error) => log(String(error)))
+        .then(() => syncExtensionHost())
+        .catch((error) => log(String(error)));
       if (disconnect) {
         log("Disconnected from SSH");
         return true;
@@ -1527,7 +1530,7 @@ export default function App() {
       const currentWorkspace = () =>
         openRequest === workspaceOpenRequest.current &&
         wsRef.current.root === next.root;
-      void idle.then(() => {
+      void afterWorkspaceIdle().then(() => {
         // Keep the root snapshot usable while the active editor connects.
         setTimeout(() => {
           if (currentWorkspace()) void refresh(true);
@@ -4987,11 +4990,8 @@ export default function App() {
   const errors = problems.filter((p) => p.severity === 1).length,
     warnings = problems.filter((p) => p.severity === 2).length;
   const branchName = git?.branch ?? "local";
-  return (
-    <div
-      aria-busy={workspaceScan}
-      className={`devyy ${focus ? "focus-mode" : ""} ${maximizedPanel && panel ? "panel-maximized" : ""} ${settingsOpen ? "settings-open" : ""}`}
-    >
+  const workbench = (
+    <>
       <header className="titlebar" data-tauri-drag-region>
         <div className="titlebar-left" data-tauri-drag-region>
           {showcase !== "theme" && <span className="window-space" />}
@@ -6727,6 +6727,14 @@ export default function App() {
           shortcuts={Object.values(bindings).filter(Boolean)}
         />
       </div>
+    </>
+  );
+  return (
+    <div
+      aria-busy={workspaceScan}
+      className={`devyy ${focus ? "focus-mode" : ""} ${maximizedPanel && panel ? "panel-maximized" : ""} ${settingsOpen ? "settings-open" : ""}`}
+    >
+      <div className="workbench">{workbench}</div>
       {keyChord && (
         <div className="shortcut-hint" role="status">
           {displayBinding(keyChord)}: press the next key

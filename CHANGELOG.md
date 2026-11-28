@@ -7,6 +7,8 @@ Devyy starts and scrolls more smoothly, with a redesigned Settings and setup exp
 ### Editing and workspace
 
 - Open large projects with less startup work. The file tree and editor render more smoothly during fast scrolling, and catalog data is cached locally to reduce repeated loading.
+- Start editing as soon as a file loads. Language servers can start while debugger cleanup, workspace scans, and general extension activation run in the background.
+- Batch extension status updates and give typing priority over progress rendering. On macOS and Linux, language servers and the extension host run at lower CPU priority than the editor.
 - Create files or folders with nested paths in one step. The file tree dims Git-ignored entries and uses Material file icons in light themes.
 - Detect syntax from recognizable file contents when the filename gives no language hint. Added highlighting for 14 languages and formats, including Terraform, Zig, GraphQL, and Mermaid. Code blocks in AI chat, Markdown previews, and editor hover cards now share the editor’s syntax colors.
 - Find pull and push actions in the redesigned Source Control panel, including for submodules.
@@ -19,6 +21,8 @@ Devyy starts and scrolls more smoothly, with a redesigned Settings and setup exp
 - Settings keeps the same dialog open as the loading placeholders give way to preferences.
 - Settings pages slide in the direction of the selected category and sharpen as they settle. The transition follows reduced-motion preferences.
 - Dialogs share consistent enter and exit animations and support outside-click dismissal when idle. File search and the command palette have a centered search field and cleaner results.
+- Menu transparency adjusts menus and dialog surfaces. Glass softness blurs behind dialogs and context menus. On Linux, the backdrop blur eases in and out while the editor keeps its transparency, and the frame edge blends into the surrounding backdrop.
+- Improved confirmation button contrast and fixed flashing settings switches.
 - Empty terminal, problems, output, ports, and SSH panels use a consistent layout and show the relevant next action.
 - Custom theme artwork applies to the OS dock or taskbar. The workbench keeps the Devyy mark, and macOS gets a shaped Dock icon from opaque artwork.
 
@@ -26,6 +30,7 @@ Devyy starts and scrolls more smoothly, with a redesigned Settings and setup exp
 
 - Providers start disabled on fresh installs. ChatGPT sign-in uses Codex, and OpenAI API keys have their own connection.
 - AI Usage filters to configured providers and includes daily cost and token charts, plan limits where available, and an Antigravity quota view.
+- Redeem banked Codex resets in AI Usage or open Claude’s Usage settings to redeem an eligible Claude reset.
 - Cost estimates refresh against published OpenAI, Anthropic, and Gemini rates. OpenRouter uses reported charges, and API-equivalent estimates are labeled separately from reported costs.
 - The agent composer wraps long prompts and scrolls vertically when it reaches its maximum height.
 
@@ -33,6 +38,7 @@ Devyy starts and scrolls more smoothly, with a redesigned Settings and setup exp
 
 - Devyy defaults to 100% interface zoom and uses the webview's default text rendering on Windows and Linux. Saved zoom preferences are preserved.
 - Linux supports window vibrancy and uses compositor blur where available. Turning vibrancy off restores solid theme colors.
+- AI provider logos and account avatars render more clearly on Linux. Provider logos keep their intended size in AI Usage.
 - Native hover tooltips from the webview are disabled across Linux, Windows, and macOS.
 - Devyy can download, verify, and apply supported desktop updates, then restart. The updater checks platform-specific SHA-256 manifests when the combined manifest lacks the asset.
 - Linux downloads use the editor AppImage directly, with Debian packages also available. Windows keeps its custom installer, and macOS uses a drag-to-Applications disk image.

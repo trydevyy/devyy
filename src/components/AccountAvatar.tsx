@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AtSign } from "lucide-react";
 import { accountOrigin, useAccountProfileState } from "../lib/account";
 import { native } from "../lib/native";
+import SmallImage from "./ui/SmallImage";
 
 export default function AccountAvatar({ large = false }: { large?: boolean }) {
   const { profile, avatarVersion } = useAccountProfileState();
@@ -26,7 +27,12 @@ export default function AccountAvatar({ large = false }: { large?: boolean }) {
       aria-hidden="true"
     >
       {image && image !== failedImage ? (
-        <img alt="" src={image} onError={() => setFailedImage(image)} />
+        <SmallImage
+          src={image}
+          size={large ? 46 : 23}
+          fit="cover"
+          onError={() => setFailedImage(image)}
+        />
       ) : (
         <AtSign size={large ? 24 : 17} />
       )}

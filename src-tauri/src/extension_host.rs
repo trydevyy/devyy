@@ -402,6 +402,7 @@ pub async fn extension_host_request(
         "status",
         "restart",
         "activateLanguage",
+        "activateWorkspace",
         "command",
         "tree",
         "treeCommand",
@@ -442,6 +443,11 @@ pub async fn extension_host_request(
                     .map(|mut child| child.try_wait().ok().flatten().is_some())
                     .unwrap_or(true)
             });
+            if method == "activateWorkspace"
+                && (dead || slot.as_ref().is_none_or(|c| c.root != workspace_root))
+            {
+                return Ok(Value::Null);
+            }
             if method == "restart"
                 || dead
                 || slot.as_ref().is_some_and(|c| c.root != workspace_root)
@@ -458,12 +464,12 @@ pub async fn extension_host_request(
             }
             slot.as_ref().unwrap().clone()
         };
-        if matches!(method.as_str(), "restart" | "status" | "activateLanguage" | "command" | "tree" | "treeCommand" | "resolveView" | "handleUri") {
+        if matches!(method.as_str(), "restart" | "status" | "activateLanguage" | "activateWorkspace" | "command" | "tree" | "treeCommand" | "resolveView" | "handleUri") {
             let mut initialized = client.initialized.lock().map_err(|e| e.to_string())?;
             if !*initialized {
                 let enabled: Vec<_> = crate::extensions::for_app(&app)?.into_iter().filter(|e| e.enabled).collect();
                 let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-                client.request("initialize", json!({"workspaceRoot":client.root,"storageRoot":data.join("extension-state"),"extensions":enabled,"webviewOrigin":if cfg!(any(windows, target_os = "android")){"http://devyy-extension.localhost"}else{"devyy-extension://localhost"}}))?;
+                client.request("initialize", json!({"workspaceRoot":client.root,"storageRoot":data.join("extension-state"),"extensions":enabled,"deferWorkspaceActivation":true,"webviewOrigin":if cfg!(any(windows, target_os = "android")){"http://devyy-extension.localhost"}else{"devyy-extension://localhost"}}))?;
                 *initialized = true;
             }
         }

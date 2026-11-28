@@ -1187,6 +1187,99 @@ test("provider master/detail and usage tabs show real quotas and retain disabled
   ).toBeVisible();
 });
 
+test("usage redeems eligible Codex resets and links to Claude usage", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.resetAttempts = [];
+    let availableCount = 1;
+    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any) => {
+      if (command !== "ai_account" || args.providerId !== "chatgpt")
+        return invoke(command, args);
+      if (args.action === "redeemReset") {
+        w.resetAttempts.push(args.resetAttempt);
+        if (w.resetAttempts.length === 1)
+          throw new Error("Connection interrupted");
+        availableCount = 0;
+      }
+      return {
+        account: { clientId: "fixture-codex-user", planType: "plus" },
+        planEnabled: true,
+        limits: {
+          rateLimits: { primary: { usedPercent: availableCount ? 55 : 0 } },
+          rateLimitResetCredits: { availableCount },
+        },
+        resetOutcome: args.action === "redeemReset" ? "alreadyRedeemed" : null,
+      };
+    };
+  });
+  await start(page);
+  await page
+    .getByRole("button", { name: "AI provider settings", exact: true })
+    .click();
+  await page.getByRole("tab", { name: /^ChatGPT/ }).click();
+  const detail = page.getByRole("region", { name: "ChatGPT", exact: true });
+  await detail.getByRole("button", { name: "Check sign-in" }).click();
+  await detail.getByRole("button", { name: "Usage", exact: true }).click();
+  const redeem = page.getByRole("button", {
+    name: "Redeem reset (1)",
+    exact: true,
+  });
+  const confirmation = page.getByRole("alertdialog", {
+    name: "Redeem a Codex usage reset?",
+  });
+  const logo = page.locator(".ai-usage-account .ai-provider-logo-codex");
+  await expect(logo).toHaveCSS("width", "18px");
+  await expect(logo).toHaveCSS("height", "18px");
+  await redeem.click();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  expect(await page.evaluate(() => (window as any).resetAttempts)).toHaveLength(
+    0,
+  );
+  await redeem.click();
+  await confirmation
+    .getByRole("button", { name: "Redeem reset", exact: true })
+    .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Connection interrupted" }),
+  ).toBeVisible();
+  await redeem.click();
+  await confirmation
+    .getByRole("button", { name: "Redeem reset", exact: true })
+    .click();
+  await expect(
+    page.getByText("Codex usage reset redeemed.", { exact: true }),
+  ).toBeVisible();
+  await expect(redeem).toHaveCount(0);
+  await expect(
+    page.getByRole("meter", { name: "ChatGPT Primary window remaining" }),
+  ).toHaveAttribute("aria-valuenow", "100");
+  const attempts = await page.evaluate(() => (window as any).resetAttempts);
+  expect(attempts).toEqual([
+    { accountId: "fixture-codex-user", idempotencyKey: expect.any(String) },
+    attempts[0],
+  ]);
+  await page.getByRole("combobox", { name: "Usage provider" }).click();
+  await page
+    .getByRole("option", { name: "Claude account", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Check resets on Claude" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).aiFixture.calls.some(
+          ({ command, args }: any) =>
+            command === "plugin:opener|open_url" &&
+            args.url === "https://claude.ai/settings/usage",
+        ),
+      ),
+    )
+    .toBe(true);
+});
+
 test("problem rows and the Problems tab drag live diagnostic snapshots into the composer", async ({
   page,
 }) => {
@@ -1747,9 +1840,12 @@ test("global full workspace access takes effect after consent", async ({
   const consent = page.getByRole("alertdialog", {
     name: "Allow full agent access in all workspaces?",
   });
-  await consent
-    .getByRole("button", { name: "Allow full access", exact: true })
-    .click();
+  const allow = consent.getByRole("button", {
+    name: "Allow full access",
+    exact: true,
+  });
+  await expect(allow).toHaveCSS("background-color", "rgb(242, 242, 242)");
+  await allow.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(access).toHaveAccessibleName(/Full workspace/);
   await toggle.click();
@@ -2138,8 +2234,16 @@ test("Antigravity and OpenCode providers display real logos, models, and CLI not
   await expect(
     agDetail.getByRole("button", { name: "Sign in with Google", exact: true }),
   ).toBeVisible();
-  const agIcon = agDetail.locator('img[src="/providers/antigravity.png"]');
+  const agIcon = agDetail.locator(".ai-provider-logo-antigravity");
   await expect(agIcon.first()).toBeVisible();
+  await expect
+    .poll(() =>
+      agDetail
+        .locator('img[src="/providers/antigravity.png"]')
+        .first()
+        .evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
   await agDetail
     .getByRole("button", { name: "Load models", exact: true })
     .click();
@@ -2157,7 +2261,7 @@ test("Antigravity and OpenCode providers display real logos, models, and CLI not
   await expect(
     ocDetail.getByRole("button", { name: "Connect an account", exact: true }),
   ).toBeVisible();
-  const ocIcon = ocDetail.locator('img[src="/providers/opencode.png"]');
+  const ocIcon = ocDetail.locator(".ai-provider-logo-opencode");
   await expect(ocIcon.first()).toBeVisible();
   await ocDetail
     .getByRole("button", { name: "Load models", exact: true })

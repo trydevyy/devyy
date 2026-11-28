@@ -203,9 +203,9 @@ pub fn command(binary: &str) -> Command {
     command
 }
 
-/// Keep indexing and extension activation from competing with WebKitGTK.
+/// Give the editor priority over language indexing and extension activation.
 pub(crate) fn background_command(binary: &str) -> Command {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(nice) = ["/usr/bin/nice", "/bin/nice"]
         .iter()
         .find(|path| Path::new(path).is_file())

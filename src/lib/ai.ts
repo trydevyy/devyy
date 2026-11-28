@@ -1281,8 +1281,9 @@ export async function sendAIMessage(
 }
 export async function aiAccount(
   providerId: string,
-  action: "login" | "logout" | "status",
+  action: "login" | "logout" | "status" | "redeemReset",
   requestId: string,
+  resetAttempt?: { accountId: string; idempotencyKey: string },
 ) {
   if (!native)
     throw new Error("Account connections are available in the desktop app.");
@@ -1327,12 +1328,14 @@ export async function aiAccount(
       providerId,
       action,
       requestId,
+      resetAttempt,
     });
     const models = { ...state.models };
     const identity = (value: Record<string, unknown> | undefined) =>
       (value?.account as { clientId?: string } | undefined)?.clientId;
     if (
-      action !== "status" ||
+      action === "login" ||
+      action === "logout" ||
       identity(account) !== identity(state.accounts[providerId])
     ) {
       delete models[providerId];

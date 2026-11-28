@@ -15,6 +15,7 @@
 
 import { Server, TerminalSquare } from "lucide-react";
 import type { AIProvider } from "../lib/ai";
+import SmallImage from "./ui/SmallImage";
 export default function AIProviderIcon({
   kind,
   size = 18,
@@ -37,14 +38,10 @@ export default function AIProviderIcon({
   if (!logo)
     return <Server size={size} strokeWidth={1.65} aria-hidden="true" />;
   return (
-    <img
+    <SmallImage
       src={`${import.meta.env.BASE_URL}providers/${logo}.png`}
       className={`ai-provider-logo ai-provider-logo-${logo}`}
-      width={size}
-      height={size}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
+      size={size}
     />
   );
 }

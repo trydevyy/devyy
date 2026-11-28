@@ -21,7 +21,7 @@ const { version } = JSON.parse(
 ) as { version: string };
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
-test("glass dialogs honor transparency and blur while context menus use solid surfaces", async ({
+test("glass dialogs and menus honor transparency settings", async ({
   page,
 }) => {
   await page.goto("/?playground=1");
@@ -42,8 +42,20 @@ test("glass dialogs honor transparency and blur while context menus use solid su
     .poll(() => glass(".settings-modal"))
     .toMatchObject({
       background: "rgba(27, 28, 30, 0.25)",
-      blur: "blur(40px) saturate(1.15)",
+      blur: "none",
     });
+  expect(await glass(".preferences-backdrop")).toEqual({
+    background: "rgba(27, 28, 30, 0.5)",
+    blur: "blur(40px)",
+  });
+  await expect(page.locator(".settings-chrome")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(page.locator(".settings-navigation")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await chooseOption(
     page.getByRole("combobox", { name: "Interface motion", exact: true }),
     "instant",
@@ -59,7 +71,7 @@ test("glass dialogs honor transparency and blur while context menus use solid su
   expect(await glass(".palette")).toEqual(
     await page.evaluate(() => ({
       background: "rgba(27, 28, 30, 0.25)",
-      blur: "blur(40px) saturate(1.15)",
+      blur: "none",
     })),
   );
   await page.keyboard.press("Escape");
@@ -67,8 +79,8 @@ test("glass dialogs honor transparency and blur while context menus use solid su
     .getByRole("tab", { name: "main.rs", exact: true })
     .click({ button: "right" });
   expect(await glass(".context-menu")).toEqual({
-    background: "rgb(42, 43, 46)",
-    blur: "none",
+    background: expect.stringMatching(/^color\(srgb .* \/ 0\.25\)$/),
+    blur: "blur(40px)",
   });
   await page.keyboard.press("Escape");
   await page

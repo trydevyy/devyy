@@ -152,7 +152,6 @@ export default function Preferences({
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean),
     searching = terms.length > 0;
   const matches = controls.filter((c) => {
-    if (nativeLinux && c.key === "glassBlur") return false;
     return searching
       ? terms.every((t) =>
           `${c.label} ${c.description} ${c.keywords} ${c.category}`

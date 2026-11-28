@@ -15,9 +15,20 @@
 
 import { test, expect, type Page } from "@playwright/test";
 const mod = process.platform === "darwin" ? "Meta" : "Control";
-async function fixture(page: Page, lsp = false, dependencyTree = false) {
+async function fixture(
+  page: Page,
+  lsp = false,
+  dependencyTree = false,
+  pendingStartup = false,
+) {
   await page.addInitScript(
-    ({ lsp, dependencyTree }) => {
+    ({ lsp, dependencyTree, pendingStartup }) => {
+      let finishLanguageServer: (() => void) | undefined;
+      const languageServerReady = pendingStartup
+        ? new Promise<void>((resolve) => {
+            finishLanguageServer = resolve;
+          })
+        : Promise.resolve();
       let serial = 0,
         hintSerial = 0;
       const callbacks = new Map<number, (value: unknown) => void>();
@@ -70,6 +81,7 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
       Object.assign(window, {
         isTauri: true,
         surfaceFixture: {
+          finishLanguageServer: () => finishLanguageServer?.(),
           emit,
           hostEvent,
           calls,
@@ -102,6 +114,13 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
               return ++serial;
             }
             if (command === "plugin:dialog|open") return "/fixture";
+            if (
+              pendingStartup &&
+              (command === "debug_stop" ||
+                (command === "extension_host_request" &&
+                  args.method === "activateWorkspace"))
+            )
+              return new Promise(() => {});
             if (["open_workspace", "refresh_workspace"].includes(command))
               return workspace;
             if (command === "list_files") return files;
@@ -149,7 +168,8 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
             if (command === "list_language_servers")
               return lsp ? [{ language: "rust", enabled: true }] : [];
             if (command === "file_uri") return `file:///fixture/${args.path}`;
-            if (command === "lsp_start")
+            if (command === "lsp_start") {
+              await languageServerReady;
               return {
                 capabilities: {
                   semanticTokensProvider: {
@@ -157,6 +177,7 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
                   },
                 },
               };
+            }
             if (command === "lsp_request" && !args.notification && lsp) {
               if (args.method === "textDocument/inlayHint")
                 return [
@@ -237,7 +258,7 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
       });
     },
-    { lsp, dependencyTree },
+    { lsp, dependencyTree, pendingStartup },
   );
   await page.goto("/");
   await page.keyboard.press(`${mod}+o`);
@@ -251,6 +272,40 @@ async function fixture(page: Page, lsp = false, dependencyTree = false) {
       ).surfaceFixture.extensionHostReady,
   );
 }
+
+test("the editor and language server start while background workspace tasks are pending", async ({
+  page,
+}) => {
+  await fixture(page, true, false, true);
+  const code = page.locator(".editor-document.visible .cm-content");
+  await code.fill("fn ready_to_edit() {}");
+  await expect(code).toHaveText("fn ready_to_edit() {}");
+  const callsMade = () =>
+    page.evaluate(() => {
+      const calls = (window as any).surfaceFixture.calls as {
+        command: string;
+        args: { method?: string };
+      }[];
+      return [
+        calls.some(({ command }) => command === "debug_stop"),
+        calls.some(
+          ({ command, args }) =>
+            command === "extension_host_request" &&
+            args.method === "activateWorkspace",
+        ),
+        calls.some(({ command }) => command === "lsp_start"),
+        calls.some(
+          ({ command, args }) =>
+            command === "lsp_request" && args.method === "textDocument/didOpen",
+        ),
+      ];
+    });
+  await expect.poll(callsMade).toEqual([true, true, true, false]);
+  await page.evaluate(() =>
+    (window as any).surfaceFixture.finishLanguageServer(),
+  );
+  await expect.poll(callsMade).toEqual([true, true, true, true]);
+});
 async function host(
   page: Page,
   event: string,
@@ -723,7 +778,11 @@ test("language-server snippets apply their imports and select the editable argum
   const code = page.locator(".editor-document.visible .cm-content");
   await code.fill("fn main() { he");
   await code.press("Control+Space");
-  await page.getByRole("option").filter({ hasText: "helper" }).click();
+  const helper = page.getByRole("option").filter({ hasText: "helper" });
+  await expect(helper).toBeVisible();
+  // CodeMirror ignores acceptance during its 75 ms interaction delay.
+  await page.waitForTimeout(100);
+  await helper.click();
   await expect(code).toContainText("use helper;");
   await expect(code).toContainText("helper(value)");
   await page.keyboard.insertText("42");

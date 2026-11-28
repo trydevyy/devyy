@@ -17,6 +17,7 @@ use super::{
     agent, cli, emit, register_process, transcript, ChatRequest, CliProcessTree,
     ProcessRegistration, Provider, MAX_EVENT, SYSTEM,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::VecDeque, time::Duration};
 use tauri::{AppHandle, Manager, Runtime};
@@ -26,6 +27,13 @@ use tokio::{
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexResetAttempt {
+    pub account_id: String,
+    pub idempotency_key: String,
+}
 
 struct Server {
     input: ChildStdin,
@@ -206,6 +214,7 @@ pub(super) async fn account<R: Runtime>(
     provider: &Provider,
     action: &str,
     request_id: &str,
+    reset_attempt: Option<CodexResetAttempt>,
 ) -> Result<Value, String> {
     let mut server = Server::start(app, provider).await?;
     match action {
@@ -234,10 +243,27 @@ pub(super) async fn account<R: Runtime>(
         "logout" => {
             server.call("account/logout", Value::Null).await?;
         }
-        "status" => {}
+        "status" | "redeemReset" => {}
         _ => return Err("Unsupported Codex account action.".into()),
     }
     let identity = server.chatgpt_identity().await?;
+    let reset_outcome = if action == "redeemReset" {
+        let attempt = reset_attempt.ok_or("Missing Codex reset request.")?;
+        if identity["clientId"].as_str() != Some(attempt.account_id.as_str()) {
+            return Err("The signed-in Codex account changed. Refresh usage and try again.".into());
+        }
+        let idempotency_key = uuid::Uuid::parse_str(&attempt.idempotency_key)
+            .map_err(|_| "Invalid Codex reset request.")?;
+        server
+            .call(
+                "account/rateLimitResetCredit/consume",
+                json!({"idempotencyKey":idempotency_key.to_string()}),
+            )
+            .await?["outcome"]
+            .clone()
+    } else {
+        Value::Null
+    };
     let limits = if identity.is_null() {
         Value::Null
     } else {
@@ -246,7 +272,10 @@ pub(super) async fn account<R: Runtime>(
             .await
             .unwrap_or(Value::Null)
     };
-    Ok(json!({"account":identity,"limits":limits,"planEnabled":!identity.is_null()}))
+    Ok(json!({
+        "account":identity,"limits":limits,"planEnabled":!identity.is_null(),
+        "resetOutcome":reset_outcome
+    }))
 }
 
 pub(super) async fn models<R: Runtime>(

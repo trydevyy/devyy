@@ -184,7 +184,7 @@ test("independent transparency persists and solid mode overrides both surfaces",
   await page.getByRole("button", { name: "Close preferences" }).click();
   expect(
     await page
-      .locator(".devyy")
+      .locator(".workbench")
       .evaluate((el) => getComputedStyle(el, "::before").clipPath),
   ).toContain("path(");
   await page.reload();

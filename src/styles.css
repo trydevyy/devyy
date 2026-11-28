@@ -3027,6 +3027,7 @@ a {
   display: flex;
   align-items: center;
   flex-shrink: 0;
+  transition: none;
 }
 
 .switch span {
@@ -3036,7 +3037,9 @@ a {
   background: var(--switch-off-ink, #fff);
   border-radius: 50%;
   box-shadow: 0 1px 2px #0002;
-  transition: transform var(--duration) var(--ease);
+  margin-inline-start: 0;
+  flex: none;
+  transition: margin-inline-start var(--duration) var(--ease);
 }
 
 .switch.on {
@@ -3044,7 +3047,7 @@ a {
 }
 
 .switch.on span {
-  transform: translateX(12px);
+  margin-inline-start: 12px;
   background: var(--switch-on-ink, #171717);
 }
 
@@ -3754,7 +3757,15 @@ a {
   isolation: isolate;
   background: transparent;
 }
-.devyy::before {
+.workbench {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.workbench::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -3780,8 +3791,8 @@ a {
   :where(body, #root, .devyy, .titlebar, .activity-bar, .sidebar) {
   background-color: var(--shell);
 }
-:root[data-vibrancy="off"] .devyy::before,
-:root[data-material="solid"] .devyy::before {
+:root[data-vibrancy="off"] .workbench::before,
+:root[data-material="solid"] .workbench::before {
   display: none;
 }
 :root[data-vibrancy="off"] .editor-surface,
@@ -4124,11 +4135,11 @@ a {
   }
 }
 
-.devyy::before,
+.workbench::before,
 .editor-surface {
   transition: background-color var(--duration) var(--ease);
 }
-:root[data-motion="reduced"] .devyy::before {
+:root[data-motion="reduced"] .workbench::before {
   transition: none;
 }
 
@@ -8735,6 +8746,7 @@ body {
   background: var(--border-strong);
   padding: 2px;
   flex-shrink: 0;
+  transition: none;
 }
 .ai-provider-toggle i {
   display: block;
@@ -8742,13 +8754,14 @@ body {
   height: 11px;
   border-radius: 50%;
   background: var(--muted);
-  transition: transform 140ms var(--ease);
+  margin-inline-start: 0;
+  transition: margin-inline-start var(--duration) var(--ease);
 }
 .ai-provider-toggle[aria-checked="true"] {
   background: var(--ink);
 }
 .ai-provider-toggle[aria-checked="true"] i {
-  transform: translateX(10px);
+  margin-inline-start: 10px;
   background: var(--shell);
 }
 .ai-add-provider {
@@ -8788,7 +8801,7 @@ body {
   margin: 0;
   color: var(--ink);
 }
-.ai-provider-detail header > span {
+.ai-provider-detail header > span:not(.ai-provider-logo) {
   display: flex;
   gap: 5px;
   align-items: center;
@@ -9155,7 +9168,7 @@ body {
   margin-top: 24px;
   color: var(--secondary);
 }
-.ai-usage-account > span {
+.ai-usage-identity {
   flex: 1;
   min-width: 0;
 }
@@ -9186,6 +9199,12 @@ body {
 }
 .ai-usage-account button:hover {
   background: var(--hover);
+}
+.ai-usage-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
 }
 .ai-token-card {
   display: flex;
@@ -9374,6 +9393,15 @@ body {
   display: block;
   flex-shrink: 0;
   object-fit: contain;
+}
+.small-image {
+  display: inline-block;
+  line-height: 0;
+  overflow: hidden;
+}
+.small-image > :is(img, canvas) {
+  width: 100%;
+  height: 100%;
 }
 .ai-provider-logo-codex {
   filter: invert(1);
@@ -10682,6 +10710,10 @@ body {
 }
 .devyy-button:hover {
   background: var(--raised);
+}
+.devyy-button.primary {
+  background: var(--primary);
+  color: var(--primary-ink);
 }
 .devyy-button.danger {
   color: #f7e9e9;
@@ -12508,7 +12540,7 @@ details[open] > .devyy-disclosure-summary > .disclosure-chevron {
   .cm-editor .cm-tooltip-autocomplete
 ) {
   color: var(--ink);
-  background: var(--surface);
+  background: var(--menu-surface, var(--surface));
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   box-shadow:
@@ -12516,6 +12548,30 @@ details[open] > .devyy-disclosure-summary > .disclosure-chevron {
     0 2px 6px #0002;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+:root[data-vibrancy="on"] {
+  --menu-surface: color-mix(
+    in srgb,
+    var(--surface) calc(var(--overlay-opacity) * 100%),
+    transparent
+  );
+}
+
+:root[data-vibrancy="on"][data-glass-blur]:not(
+    [data-runtime="native"][data-platform="linux"]
+  )
+  .context-menu {
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+svg[data-context-glass] {
+  position: absolute;
+  pointer-events: none;
+}
+body:has(> svg[data-context-glass]) .devyy {
+  filter: url(#devyy-context-glass);
 }
 
 .context-menu {
@@ -13611,7 +13667,7 @@ details[open] > .devyy-disclosure-summary > .disclosure-chevron {
   height: 23px;
   flex: 0 0 auto;
 }
-.account-avatar img {
+.account-avatar > :is(img, .small-image) {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -14667,7 +14723,6 @@ dialog.provider-add-dialog {
 .devyy-select-popup.agent-option-select-popup {
   z-index: 20020;
   min-width: min(185px, var(--radix-select-content-available-width));
-  background: var(--surface);
 }
 
 .workbench-exclusions > summary > small {
@@ -15777,6 +15832,25 @@ button[aria-busy="true"]::after {
   padding: 0;
   overflow: hidden;
 }
+
+/* One translucent coat for the whole dialog. Inset surfaces add a light tint. */
+:root[data-vibrancy="on"] :is(.settings-modal, .devyy-modal) {
+  background: rgba(var(--shell-rgb), var(--overlay-opacity));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.settings-modal .settings-workbench,
+.settings-modal .settings-workbench :is(.settings-chrome, .settings-navigation),
+.settings-modal .settings-workbench .settings-footer {
+  background: transparent;
+}
+:root[data-vibrancy="on"]
+  :is(
+    .settings-modal .settings-workbench .settings-content,
+    .devyy-modal .devyy-modal-body
+  ) {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
 .devyy-modal > .devyy-modal-heading,
 .devyy-modal > form > .devyy-modal-heading {
   flex: none;
@@ -16041,14 +16115,25 @@ dialog.devyy-modal[open][data-modal-motion][data-modal-exiting]::backdrop {
 dialog.devyy-modal::backdrop,
 .devyy-dialog-overlay,
 [data-motion-backdrop] {
-  background: color-mix(in srgb, var(--shell) 66%, transparent);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  background: rgba(var(--shell-rgb), 0.5);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-vibrancy="on"][data-glass-blur]:not(
+    [data-runtime="native"][data-platform="linux"]
+  )
+  dialog.devyy-modal::backdrop,
+:root[data-vibrancy="on"][data-glass-blur]:not(
+    [data-runtime="native"][data-platform="linux"]
+  )
+  [data-motion-backdrop] {
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
 }
 :root[data-vibrancy="off"] dialog.devyy-modal::backdrop,
 :root[data-vibrancy="off"] [data-motion-backdrop],
-:root[data-vibrancy="off"] .devyy-dialog-overlay,
-:root[data-platform="linux"] dialog.devyy-modal::backdrop {
+:root[data-vibrancy="off"] .devyy-dialog-overlay {
+  background: rgba(var(--shell-rgb), 0.66);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -16072,11 +16157,49 @@ dialog.devyy-modal::backdrop,
     .git-graph,
     .devyy-confirm,
     .devyy-dialog-overlay,
-    .extension-progress-card,
-    [data-motion-backdrop]
+    .extension-progress-card
   ) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* Blur the joined window and editor surfaces so no hard pane edge shows through. */
+@property --workbench-blur {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+:root[data-runtime="native"][data-platform="linux"] .workbench {
+  /* Keep the filter in place and interpolate its radius on the main thread. */
+  filter: blur(var(--workbench-blur));
+  transition: --workbench-blur var(--enter-duration) var(--ease);
+}
+:root[data-runtime="native"][data-platform="linux"] .editor-surface {
+  transition:
+    background-color var(--duration) var(--ease),
+    border-color var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+:root[data-runtime="native"][data-platform="linux"][data-vibrancy="on"][data-glass-blur]
+  :is(
+    body:has(
+        > [data-motion-backdrop]:not([data-closing]),
+        > dialog.devyy-modal[open]:not([data-modal-exiting])
+      )
+      .devyy,
+    .devyy:has(
+      > [data-motion-backdrop]:not([data-closing]),
+      > dialog.devyy-modal[open]:not([data-modal-exiting])
+    )
+  )
+  > .workbench {
+  --workbench-blur: var(--glass-blur);
+
+  /* Fade the thin frame before it can spread into a bright blur halo. */
+  & .editor-surface {
+    border-color: transparent;
+    box-shadow: none;
+  }
 }
 
 :root[data-runtime="native"][data-platform="linux"]
@@ -16306,6 +16429,11 @@ dialog.devyy-modal::backdrop,
   padding: 10px 18px;
   border: 0;
   background: var(--paper);
+}
+:root[data-vibrancy="on"]
+  .devyy-modal.compact-dialog
+  :is(.devyy-modal-actions) {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 .ai-activity {
   margin-bottom: 22px;

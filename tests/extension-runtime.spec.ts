@@ -182,7 +182,8 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+Shift+x`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  await page.getByRole("tab", { name: "Extensions", exact: true }).click();
   const settings = page.getByRole("dialog", {
     name: "Preferences",
     exact: true,

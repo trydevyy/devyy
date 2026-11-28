@@ -1417,10 +1417,12 @@ async function activate(ext, chain = new Set()) {
   });
   return ext.activation;
 }
-function matches(ext, event) {
+function matches(ext, event, includeWildcard) {
   const c = ext.manifest.contributes || {};
   return (
-    ext.manifest.activationEvents?.some((e) => e === "*" || e === event) ||
+    ext.manifest.activationEvents?.some(
+      (e) => e === event || (includeWildcard && e === "*"),
+    ) ||
     (event.startsWith("onLanguage:") &&
       c.languages?.some((l) => "onLanguage:" + l.id === event)) ||
     (event.startsWith("onCommand:") &&
@@ -1431,10 +1433,15 @@ function matches(ext, event) {
         .some((v) => "onView:" + v.id === event))
   );
 }
-async function activateEvent(event) {
+async function activateEvent(event, includeWildcard = true) {
   const result = await Promise.allSettled(
     [...extensions.values()]
-      .filter((ext) => !ext.active && ext !== current() && matches(ext, event))
+      .filter(
+        (ext) =>
+          !ext.active &&
+          ext !== current() &&
+          matches(ext, event, includeWildcard),
+      )
       .map((ext) => activate(ext)),
   );
   return result
@@ -1538,6 +1545,10 @@ const methods = {
         key: "config." + key,
         value: overrides.has(key) ? overrides.get(key) : value,
       });
+    if (!params.deferWorkspaceActivation) await methods.activateWorkspace();
+    return snapshot();
+  },
+  async activateWorkspace() {
     await activateEvent("onStartupFinished");
     await require("./workspace-activation.cjs")({
       root: workspaceRoot,
@@ -1550,7 +1561,7 @@ const methods = {
   },
   status: snapshot,
   activateLanguage: async ({ language }) => {
-    await activateEvent("onLanguage:" + language);
+    await activateEvent("onLanguage:" + language, false);
     return snapshot();
   },
   readConfiguration: () => ({

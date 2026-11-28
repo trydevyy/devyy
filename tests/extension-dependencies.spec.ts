@@ -14,7 +14,6 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { test, expect } from "@playwright/test";
-const mod = process.platform === "darwin" ? "Meta" : "Control";
 test("bundle installation waits for dependencies, shows their progress, and repairs without reinstalling the parent", async ({
   page,
 }) => {
@@ -122,7 +121,8 @@ test("bundle installation waits for dependencies, shows their progress, and repa
     });
   });
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+Shift+x`);
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  await page.getByRole("tab", { name: "Extensions", exact: true }).click();
   const row = page
     .locator(".extension-row")
     .filter({ hasText: "Bundle fixture" });

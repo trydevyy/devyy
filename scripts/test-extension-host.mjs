@@ -604,11 +604,14 @@ test(
       { activationEvents: ["workspaceContains:package.json"] },
       "exports.activate = () => { throw new Error('project activation failed'); };",
     );
-    const state = await f.request("initialize", {
+    const initial = await f.request("initialize", {
       workspaceRoot: project,
       storageRoot: f.root,
       extensions: [exact, nested, chars, comma, ignored, absent, broken],
+      deferWorkspaceActivation: true,
     });
+    assert.ok(initial.every(({ status }) => status === "idle"));
+    const state = await f.request("activateWorkspace");
     for (const ext of [exact, nested, chars, comma, ignored])
       assert.equal(state.find((entry) => entry.id === ext.id).status, "active");
     assert.equal(state.find((entry) => entry.id === absent.id).status, "idle");

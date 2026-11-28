@@ -14,6 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { restoreFocus } from "../lib/focus";
+import { nativeLinux } from "../lib/native";
 import {
   createContext,
   useCallback,
@@ -23,6 +24,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -88,6 +90,100 @@ const MenuContext = createContext<(e: MenuEvent, items: MenuItem[]) => void>(
   () => {},
 );
 export const useContextMenu = () => useContext(MenuContext);
+
+function LinuxContextGlass({
+  menu,
+}: {
+  menu: RefObject<HTMLDivElement | null>;
+}) {
+  const [glass, setGlass] = useState<{ blur: number; regions: DOMRect[] }>();
+  useLayoutEffect(() => {
+    const element = menu.current;
+    const workbench = document.querySelector(".devyy");
+    const root = document.documentElement;
+    if (!element || !workbench) return;
+    const measure = () => {
+      const blur = Number.parseFloat(
+        root.style.getPropertyValue("--glass-blur"),
+      );
+      if (!root.hasAttribute("data-glass-blur") || !(blur > 0)) {
+        setGlass(undefined);
+        return;
+      }
+      const origin = workbench.getBoundingClientRect();
+      const regions = [element, ...element.querySelectorAll(".context-menu")]
+        .map((entry) => entry.getBoundingClientRect())
+        .map(
+          ({ x, y, width, height }) =>
+            new DOMRect(x - origin.x, y - origin.y, width, height),
+        );
+      setGlass({ blur, regions });
+    };
+    const observer = new MutationObserver(measure);
+    observer.observe(element, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["style", "data-glass-blur"],
+    });
+    measure();
+    return () => observer.disconnect();
+  }, [menu]);
+
+  if (!glass) return null;
+  // WebKitGTK may skip the CSS backdrop filter. Composite the blurred workbench
+  // only within the open menu bounds, leaving the rest at its original sharpness.
+  return (
+    <svg data-context-glass width="0" height="0" aria-hidden="true">
+      <filter
+        id="devyy-context-glass"
+        x="0%"
+        y="0%"
+        width="100%"
+        height="100%"
+        colorInterpolationFilters="sRGB"
+      >
+        <feGaussianBlur
+          in="SourceGraphic"
+          stdDeviation={glass.blur}
+          result="soft"
+        />
+        {glass.regions.map(({ x, y, width, height }, i) => (
+          <feFlood
+            key={i}
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            floodColor="white"
+            result={`menu${i}`}
+          />
+        ))}
+        <feMerge result="mask">
+          {glass.regions.map((_, i) => (
+            <feMergeNode key={i} in={`menu${i}`} />
+          ))}
+        </feMerge>
+        <feComposite
+          in="SourceGraphic"
+          in2="mask"
+          operator="out"
+          result="outside"
+        />
+        <feComposite in="soft" in2="mask" operator="in" result="inside" />
+        <feMerge>
+          <feMergeNode in="outside" />
+          <feMergeNode in="inside" />
+        </feMerge>
+      </filter>
+    </svg>
+  );
+}
+
 export function ContextMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const ref = useRef<HTMLDivElement>(null),
@@ -155,54 +251,57 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
       {children}
       {createPortal(
         menu && (
-          <div
-            className="context-dismiss"
-            onPointerDown={() => close()}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              close();
-            }}
-          >
+          <>
             <div
-              ref={ref}
-              className="context-menu"
-              role="menu"
-              aria-label="Actions"
-              style={{ left: menu.x, top: menu.y }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onContextMenu={(e) => e.preventDefault()}
-              onKeyDown={(e) => {
-                const buttons = Array.from(
-                  ref.current?.querySelectorAll<HTMLButtonElement>(
-                    ":scope > .context-menu-entry > button:not(:disabled)",
-                  ) ?? [],
-                );
-                const i = buttons.indexOf(
-                  document.activeElement as HTMLButtonElement,
-                );
-                if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
-                  e.preventDefault();
-                  buttons[
-                    e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? buttons.length - 1
-                        : (i +
-                            (e.key === "ArrowDown" ? 1 : -1) +
-                            buttons.length) %
-                          buttons.length
-                  ]?.focus();
-                }
-                if (e.key === "Escape" || e.key === "Tab") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  close();
-                }
+              className="context-dismiss"
+              onPointerDown={() => close()}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                close();
               }}
             >
-              <MenuEntries items={menu.items} close={close} />
+              <div
+                ref={ref}
+                className="context-menu"
+                role="menu"
+                aria-label="Actions"
+                style={{ left: menu.x, top: menu.y }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+                onKeyDown={(e) => {
+                  const buttons = Array.from(
+                    ref.current?.querySelectorAll<HTMLButtonElement>(
+                      ":scope > .context-menu-entry > button:not(:disabled)",
+                    ) ?? [],
+                  );
+                  const i = buttons.indexOf(
+                    document.activeElement as HTMLButtonElement,
+                  );
+                  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+                    e.preventDefault();
+                    buttons[
+                      e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? buttons.length - 1
+                          : (i +
+                              (e.key === "ArrowDown" ? 1 : -1) +
+                              buttons.length) %
+                            buttons.length
+                    ]?.focus();
+                  }
+                  if (e.key === "Escape" || e.key === "Tab") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    close();
+                  }
+                }}
+              >
+                <MenuEntries items={menu.items} close={close} />
+              </div>
             </div>
-          </div>
+            {nativeLinux && <LinuxContextGlass menu={ref} />}
+          </>
         ),
         document.body,
       )}
