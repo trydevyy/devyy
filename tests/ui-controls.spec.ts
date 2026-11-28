@@ -19,6 +19,9 @@ test("in-file find uses compact controls, validates regex and replaces with undo
   page,
 }) => {
   await page.goto("/?playground=1");
+  const editor = page.locator(".editor-document.visible .cm-content").first();
+  await expect(editor).toBeVisible();
+  await editor.click();
   await page.keyboard.press(`${mod}+f`);
   const panel = page.getByRole("search", { name: "Find and replace in file" });
   await expect(
