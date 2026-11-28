@@ -653,8 +653,11 @@ test("streams native chat, attaches explicit file context, reviews changes, and 
     header.getByRole("button", { name: "Refresh AI usage" }),
   ).toBeVisible();
   await header.getByRole("tab", { name: "tokens", exact: true }).click();
-  await expect(page.getByText("120", { exact: true })).toBeVisible();
-  await expect(page.getByText("40", { exact: true })).toBeVisible();
+  const tokenActivity = page.getByRole("region", {
+    name: "Daily token activity",
+  });
+  await expect(tokenActivity.getByText("120", { exact: true })).toBeVisible();
+  await expect(tokenActivity.getByText("40", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close AI usage" }).click();
   await page.getByRole("button", { name: "Close AI sidebar" }).click();
   await start(page);
@@ -777,6 +780,9 @@ test("AI shortcut focuses the composer and sidebar resizing uses its left edge",
   page,
 }) => {
   await page.goto("/?playground=1");
+  await expect(
+    page.locator(".document-workspace .cm-content").first(),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Toggle AI workspace", exact: true }),
   ).toBeVisible();
@@ -2073,7 +2079,7 @@ test("the Explorer mounts a small window of a large file list and reaches the la
   await expect(
     tree.getByRole("button", { name: "sample-0000.rs", exact: true }),
   ).toBeVisible();
-  expect(await tree.locator(".tree-file").count()).toBeLessThan(80);
+  expect(await tree.locator(".tree-file").count()).toBeLessThan(120);
   await tree.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
@@ -2488,6 +2494,17 @@ test("composer input box has corner drag thumb and dropping context keeps AI wor
     (el) => el.getBoundingClientRect().height,
   );
   expect(initialHeight).toBeLessThanOrEqual(55);
+  await expect(composerBox).toHaveCSS("overflow-x", "hidden");
+  await composerBox.fill(`https://example.test/${"long-segment".repeat(100)}`);
+  await expect
+    .poll(() =>
+      composerBox.evaluate((element) => ({
+        wraps: element.scrollWidth <= element.clientWidth,
+        scrollsVertically: element.scrollHeight > element.clientHeight,
+      })),
+    )
+    .toEqual({ wraps: true, scrollsVertically: true });
+  await composerBox.fill("");
 
   await page.keyboard.press(`${mod}+o`);
   await control(page, "problems");

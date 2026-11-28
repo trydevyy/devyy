@@ -7,11 +7,8 @@ try {
       ? "windows"
       : "linux";
   root.dataset.runtime = window.__TAURI_INTERNALS__ ? "native" : "browser";
-  const solidLinux =
-    root.dataset.runtime === "native" && root.dataset.platform === "linux";
-  if (solidLinux) {
+  if (root.dataset.runtime === "native" && root.dataset.platform === "linux") {
     root.dataset.material = "solid";
-    root.dataset.vibrancy = "off";
   }
 
   const saved = JSON.parse(
@@ -27,7 +24,6 @@ try {
       ? saved.theme
       : "midnight";
   root.dataset.vibrancy =
-    solidLinux ||
     saved.vibrancy === false ||
     matchMedia("(prefers-reduced-transparency: reduce)").matches
       ? "off"

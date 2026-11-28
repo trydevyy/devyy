@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { invoke, native, nativeLinux } from "./native";
+import { invoke, native } from "./native";
 import type { Settings } from "./types";
 import { useExtensions } from "./extensions";
 import { accentColor, onAccent } from "./palette";
@@ -33,8 +33,6 @@ function mediaPreference(query: string) {
 }
 const transparency = mediaPreference("(prefers-reduced-transparency: reduce)");
 const motion = mediaPreference("(prefers-reduced-motion: reduce)");
-
-export const supportsWindowVibrancy = !nativeLinux;
 
 export function useAppearance(
   settings: Settings,
@@ -56,8 +54,7 @@ export function useAppearance(
   const reducedMotion = useSyncExternalStore(motion.subscribe, motion.snapshot);
   const callback = useRef(onError);
   callback.current = onError;
-  const vibrancy =
-    supportsWindowVibrancy && settings.vibrancy && !reducedTransparency;
+  const vibrancy = settings.vibrancy && !reducedTransparency;
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--ui-text-scale", String(settings.uiTextSize / 13));
@@ -102,6 +99,8 @@ export function useAppearance(
     root.dataset.theme = settings.theme;
     root.dataset.runtime = native ? "native" : "browser";
     root.dataset.vibrancy = vibrancy ? "on" : "off";
+    if (!vibrancy) root.dataset.material = "solid";
+    else if (!native) delete root.dataset.material;
     if (!native) return;
     let current = true;
     void invoke<{ material: string }>("set_appearance", {
@@ -110,7 +109,7 @@ export function useAppearance(
     })
       .then(async (result) => {
         if (!current) return;
-        root.dataset.material = result.material;
+        root.dataset.material = vibrancy ? result.material : "solid";
         const appIcon =
           storeTheme?.manifest.appIcon ?? storeTheme?.manifest.icon;
         if (appIcon) {

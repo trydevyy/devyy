@@ -93,7 +93,7 @@ export function NativeModal({
       as="dialog"
       {...props}
       {...animation}
-      data-modal-motion={animation.initial.scale !== 1 || undefined}
+      data-modal-motion={animation.initial.opacity === 0 || undefined}
       data-modal-exiting={!present || undefined}
       data-escape-scope="active"
       ref={dialog}

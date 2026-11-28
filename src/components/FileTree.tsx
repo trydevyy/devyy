@@ -357,6 +357,7 @@ export default function FileTree(p: Props) {
               lastFocused.current = file.path;
               openTreeEntry(file);
             }}
+            data-path={file.path}
             title={file.path}
           >
             {file.directory ? (
@@ -452,7 +453,7 @@ export default function FileTree(p: Props) {
             e.preventDefault();
             const focusedPath = (
               e.target as HTMLElement
-            ).closest<HTMLButtonElement>(".tree-file")?.title;
+            ).closest<HTMLButtonElement>(".tree-file")?.dataset.path;
             const currentPath = focusedPath ?? lastFocused.current ?? p.active;
             const idx = visible.indexOf(currentPath);
             let nextIdx = e.key === "ArrowDown" ? idx + 1 : idx - 1;

@@ -97,4 +97,9 @@ glib = { path = "../third_party/glib" }
 portable-pty = { path = "../third_party/portable-pty" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 webkit2gtk = { version = "2.0.2", features = ["v2_16"] }
+x11-dl = "2.21"

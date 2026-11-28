@@ -65,6 +65,12 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+    #[cfg(any(windows, target_os = "macos"))]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("native-tooltip-policy")
+            .js_init_script_on_all_frames(include_str!("../../public/native-tooltips.js"))
+            .build(),
+    );
     builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -123,7 +129,12 @@ pub fn run() {
                 );
             }
             if let Some(window) = app.get_webview_window("main") {
-                if let Err(error) = appearance::set_appearance(window, "midnight".into(), true) {
+                // On Linux the frontend switches the alpha-capable window to
+                // glass after loading the saved appearance preference.
+                let initial_vibrancy = !cfg!(target_os = "linux");
+                if let Err(error) =
+                    appearance::set_appearance(window, "midnight".into(), initial_vibrancy)
+                {
                     eprintln!("Native material unavailable; using a solid window: {error}");
                 }
             }

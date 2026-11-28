@@ -15,6 +15,10 @@
 
 #[path = "../src/appearance.rs"]
 mod appearance;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+#[path = "../src/graphics.rs"]
+mod graphics;
 #[cfg(target_os = "macos")]
 #[path = "../src/menus.rs"]
 mod menus;
@@ -60,8 +64,8 @@ fn main() {
         let mut context = context;
         let window = &mut context.config_mut().app.windows[0];
         assert!(
-            !window.transparent,
-            "Linux must start with an opaque window"
+            window.transparent,
+            "Linux needs an alpha-capable window for live vibrancy toggling"
         );
         // Exercise the native window without fetching the development frontend.
         window.url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
@@ -98,6 +102,22 @@ fn main() {
             let window = app
                 .get_webview_window("main")
                 .ok_or("Main window missing")?;
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::glib::prelude::ObjectExt;
+                use webkit2gtk::{SettingsExt, WebViewExt};
+
+                graphics::configure_window(&window)?;
+                window.with_webview(|webview| {
+                    let view = webview.inner();
+                    let settings = view.settings().expect("WebKit settings missing");
+                    assert!(!settings.enables_smooth_scrolling());
+                    view.set_property("has-tooltip", true);
+                    assert!(!view.property::<bool>("has-tooltip"));
+                    println!("NATIVE_SCROLLING_OK: WebKit smooth scrolling disabled");
+                    println!("NATIVE_TOOLTIPS_OK: WebKit tooltip requests suppressed");
+                })?;
+            }
             for (theme, vibrancy) in [
                 ("midnight", true),
                 ("midnight", true),
@@ -109,7 +129,23 @@ fn main() {
             ] {
                 let result = appearance::set_appearance(window.clone(), theme.into(), vibrancy)?;
                 #[cfg(target_os = "linux")]
-                assert_eq!(serde_json::to_value(&result)?["material"], "solid");
+                {
+                    use gtk::prelude::*;
+                    use webkit2gtk::WebViewExt;
+                    let gtk_window = window.gtk_window()?;
+                    let translucent = vibrancy
+                        && GtkWindowExt::screen(&gtk_window).is_some_and(|screen| {
+                            screen.is_composited() && screen.rgba_visual().is_some()
+                        });
+                    let material = serde_json::to_value(&result)?;
+                    assert_eq!(material["material"] != "solid", translucent);
+                    window.with_webview(move |webview| {
+                        assert_eq!(
+                            webview.inner().background_color().alpha(),
+                            if translucent { 0.0 } else { 1.0 }
+                        );
+                    })?;
+                }
                 println!(
                     "APPEARANCE_OK {}",
                     serde_json::json!({"theme":theme,"enabled":vibrancy,"result":result})

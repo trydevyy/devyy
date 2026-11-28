@@ -246,7 +246,7 @@ test("vibrancy and motion preferences persist, and the workspace fits compact wi
   expect(main?.width).toBeGreaterThan(600);
 });
 
-test("the Linux desktop uses opaque surfaces with saved vibrancy enabled", async ({
+test("Linux desktop vibrancy toggles the window material while dialogs stay sharp", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -256,7 +256,7 @@ test("the Linux desktop uses opaque surfaces with saved vibrancy enabled", async
       JSON.stringify({
         vibrancy: true,
         windowTransparency: 90,
-        editorTransparency: 90,
+        editorTransparency: 50,
       }),
     );
     Object.assign(window, {
@@ -267,49 +267,112 @@ test("the Linux desktop uses opaque surfaces with saved vibrancy enabled", async
           currentWebview: { label: "main" },
         },
         transformCallback: () => 1,
-        invoke: async (cmd: string, args?: { vibrancy?: boolean }) =>
-          cmd === "set_appearance"
-            ? { material: args?.vibrancy ? "translucent" : "solid" }
-            : null,
+        invoke: async (cmd: string, args?: { vibrancy?: boolean }) => {
+          if (cmd !== "set_appearance") return null;
+          if (!args?.vibrancy)
+            await new Promise((resolve) =>
+              window.addEventListener("finish-native-appearance", resolve, {
+                once: true,
+              }),
+            );
+          return { material: args?.vibrancy ? "translucent" : "solid" };
+        },
       },
     });
   });
   await page.goto("/?playground=1");
-  await expect(page.locator("html")).toHaveAttribute("data-vibrancy", "off");
-  await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+  await expect(page.locator("html")).toHaveAttribute("data-vibrancy", "on");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-material",
+    "translucent",
+  );
   await expect(page.locator(".editor-surface")).toHaveCSS(
     "background-color",
-    "rgb(34, 35, 37)",
+    "rgba(34, 35, 37, 0.5)",
   );
-  await expect(page.locator(".devyy")).toHaveCSS(
-    "background-color",
-    "rgb(27, 28, 30)",
+  await expect(page.locator(".sidebar")).toHaveCSS(
+    "transition-property",
+    "none",
   );
-  await expect
-    .poll(() =>
-      page
-        .locator(".devyy")
-        .evaluate((element) => getComputedStyle(element, "::before").display),
-    )
-    .toBe("none");
-
+  await expect(page.locator(".sidebar")).toHaveCSS("backdrop-filter", "none");
   await expect(
     page.getByRole("button", { name: "Toggle vibrancy" }),
-  ).toHaveCount(0);
-  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  ).toBeVisible();
+  const preferences = page.getByRole("button", {
+    name: "Preferences",
+    exact: true,
+  });
+  const opening = await preferences.evaluate(async (button) => {
+    (button as HTMLButtonElement).click();
+    const end = performance.now() + 300;
+    let transformed = false;
+    let appeared = false;
+    while (performance.now() < end) {
+      await new Promise(requestAnimationFrame);
+      const modal = document.querySelector(".settings-modal");
+      if (modal) {
+        appeared = true;
+        transformed ||= getComputedStyle(modal).transform !== "none";
+      }
+    }
+    return { appeared, transformed };
+  });
+  expect(opening).toEqual({ appeared: true, transformed: false });
   await expect(page.locator(".preferences-backdrop")).toHaveCSS(
     "backdrop-filter",
     "none",
+  );
+  await expect(page.locator(".settings-modal")).toHaveCSS(
+    "will-change",
+    "auto",
   );
   const vibrancy = page.getByRole("switch", {
     name: "Window vibrancy",
     exact: true,
   });
-  await expect(vibrancy).toBeDisabled();
-  await expect(vibrancy).not.toBeChecked();
+  await expect(vibrancy).toBeChecked();
+  const opacity = page.getByRole("slider", { name: "Window transparency" });
+  await expect(opacity).toBeEnabled();
   await expect(
-    page.getByRole("slider", { name: "Window transparency" }),
+    page.getByRole("slider", { name: "Glass softness" }),
   ).toHaveCount(0);
+  await expect(page.locator(".settings-modal")).toHaveCSS(
+    "backdrop-filter",
+    "none",
+  );
+  await vibrancy.click();
+  await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+  for (const surface of [
+    "html",
+    "body",
+    "#root",
+    ".devyy",
+    ".titlebar",
+    ".activity-bar",
+    ".sidebar",
+  ]) {
+    await expect(page.locator(surface)).toHaveCSS(
+      "background-color",
+      "rgb(27, 28, 30)",
+    );
+  }
+  await expect(page.locator(".editor-surface")).toHaveCSS(
+    "background-color",
+    "rgb(34, 35, 37)",
+  );
+  await expect(opacity).toBeDisabled();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("finish-native-appearance")),
+  );
+  await vibrancy.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-material",
+    "translucent",
+  );
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await page.getByRole("combobox", { name: "Interface motion" }).click();
   const dropdown = page.locator(".devyy-select-popup");
   await expect(dropdown).toHaveCSS("animation-name", "none");
@@ -320,19 +383,29 @@ test("the Linux desktop uses opaque surfaces with saved vibrancy enabled", async
     document.getElementById("settings-tab-editor")!.click();
     const end = performance.now() + 400;
     let blurred = false;
+    let transformed = false;
     let browserAnimations = false;
     while (performance.now() < end) {
       await new Promise(requestAnimationFrame);
       for (const panel of document.querySelectorAll(".settings-inner")) {
-        const blur = Number.parseFloat(getComputedStyle(panel).filter.slice(5));
-        blurred ||= blur > 0;
+        const style = getComputedStyle(panel);
+        blurred ||= style.filter !== "none";
+        transformed ||= style.transform !== "none";
         browserAnimations ||= panel.getAnimations().length > 0;
       }
     }
-    return { blurred, browserAnimations };
+    return { blurred, transformed, browserAnimations };
   });
-  expect(transition).toEqual({ blurred: true, browserAnimations: false });
+  expect(transition).toEqual({
+    blurred: true,
+    transformed: true,
+    browserAnimations: false,
+  });
   await expect(page.locator(".settings-inner")).toHaveCSS("filter", "none");
+  await expect(page.locator(".settings-inner")).toHaveCSS(
+    "will-change",
+    "auto",
+  );
 });
 
 test("system accessibility preferences override decorative effects", async ({
@@ -374,10 +447,10 @@ test("settings categories, global search, keyboard navigation and reset", async 
   await expect(
     page.getByRole("heading", { name: "Search results" }),
   ).toBeVisible();
+  const fontSize = page.getByRole("group", { name: "Font size" });
+  const initialFontSize = Number(await fontSize.innerText());
   await page.getByRole("button", { name: "Increase font size" }).click();
-  await expect(page.getByRole("group", { name: "Font size" })).toContainText(
-    "15",
-  );
+  await expect(fontSize).toHaveText(String(initialFontSize + 1));
   await search.fill("auto save");
   await page.getByRole("switch", { name: "Auto save", exact: true }).click();
   await expect(
@@ -521,7 +594,9 @@ test("project logos load, refresh, and fall back to the workspace initial", asyn
   await expect(page.locator(".project-monogram")).toHaveText("P");
 });
 
-test("folder rows stay highlighted while hovered or open", async ({ page }) => {
+test("folder highlights follow hover as folders open and close", async ({
+  page,
+}) => {
   await page.goto("/?playground=1");
   const button = page.locator(".tree-row[data-folder] .tree-file").first();
   const row = page.locator(".tree-row[data-folder]").first();
@@ -539,7 +614,7 @@ test("folder rows stay highlighted while hovered or open", async ({ page }) => {
   await button.click();
   await expect(button).toHaveAttribute("aria-expanded", "true");
   await page.mouse.move(0, 0);
-  await expect.poll(background).not.toBe(transparent);
+  await expect.poll(background).toBe(transparent);
 
   await button.click();
   await expect(button).toHaveAttribute("aria-expanded", "false");

@@ -55,14 +55,15 @@ export function useSurfaceMotion() {
 
 export function useDialogMotion() {
   const { transition, instant } = useSurfaceMotion();
+  const scale = instant || nativeLinux ? 1 : 0.98;
   return {
     onUpdate: modalFrameUpdate,
     transition,
-    initial: { scale: instant ? 1 : 0.98, opacity: instant ? 1 : 0 },
+    initial: { scale, opacity: instant ? 1 : 0 },
     animate: { scale: 1, y: 0, opacity: 1 },
     exit: {
-      scale: instant ? 1 : 0.98,
-      y: instant ? 0 : 6,
+      scale,
+      y: instant || nativeLinux ? 0 : 6,
       opacity: 0,
       transition: { duration: instant ? 0 : 0.16, ease: "easeOut" as const },
     },

@@ -30,13 +30,14 @@ import {
   useAI,
   type AIProvider,
 } from "../lib/ai";
-import { native } from "../lib/native";
+import { native, nativeLinux } from "../lib/native";
 import AIProviderIcon from "./AIProviderIcon";
 import AIUsage from "./AIUsage";
 import AIProviderDetail, { accountInfo } from "./AIProviderDetail";
 
 export default function AIProviders() {
   const { transition, instant } = useSurfaceMotion();
+  const slideDistance = instant || nativeLinux ? 0 : 55;
   const usageTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreUsageFocus = useRef(false);
   const state = useAI(),
@@ -140,7 +141,7 @@ export default function AIProviders() {
           animate={
             usage
               ? {
-                  x: instant ? 0 : -55,
+                  x: -slideDistance,
                   opacity: 0,
                   transitionEnd: { visibility: "hidden" },
                 }
@@ -295,9 +296,9 @@ export default function AIProviders() {
             <motion.div
               key="usage"
               className="ai-provider-page ai-provider-usage-page"
-              initial={{ x: instant ? 0 : 55, opacity: 0 }}
+              initial={{ x: slideDistance, opacity: 0 }}
               animate={{ x: 0, opacity: 1 }}
-              exit={{ x: instant ? 0 : 55, opacity: 0 }}
+              exit={{ x: slideDistance, opacity: 0 }}
               transition={transition}
             >
               <AIUsage

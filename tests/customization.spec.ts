@@ -299,6 +299,8 @@ async function nativeFixture(page: Page, dependencies = true) {
               return { content: "fn main() {}", modified: "1" };
             if (command === "file_uri")
               return `file:///work/polish/${args.path}`;
+            if (command === "git_status")
+              return { branch: "main", ahead: 0, behind: 0, changes: [] };
             if (command === "extension_host_request")
               return args.method === "restart" ? [] : null;
             if (command === "ai_chat") {

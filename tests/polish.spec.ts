@@ -21,7 +21,7 @@ const { version } = JSON.parse(
 ) as { version: string };
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
-test("glass overlays share transparency, blur and solid accessibility fallbacks", async ({
+test("glass dialogs honor transparency and blur while context menus use solid surfaces", async ({
   page,
 }) => {
   await page.goto("/?playground=1");
@@ -66,9 +66,10 @@ test("glass overlays share transparency, blur and solid accessibility fallbacks"
   await page
     .getByRole("tab", { name: "main.rs", exact: true })
     .click({ button: "right" });
-  expect((await glass(".context-menu")).background).toBe(
-    "rgba(27, 28, 30, 0.25)",
-  );
+  expect(await glass(".context-menu")).toEqual({
+    background: "rgb(42, 43, 46)",
+    blur: "none",
+  });
   await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: "New file", exact: true })
@@ -91,7 +92,7 @@ test("glass overlays share transparency, blur and solid accessibility fallbacks"
     .getByRole("tab", { name: "main.rs", exact: true })
     .click({ button: "right" });
   expect(await glass(".context-menu")).toEqual({
-    background: "rgb(27, 28, 30)",
+    background: "rgb(42, 43, 46)",
     blur: "none",
   });
   await page.keyboard.press("Escape");

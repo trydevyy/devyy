@@ -71,6 +71,10 @@
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-runtime="native"][data-platform="linux"] {
+  --surface-enter-animation: fade-in;
+}
+
 :root[data-theme="paper"] {
   color-scheme: light;
   --shell: #ededee;
@@ -3457,16 +3461,6 @@ a {
   white-space: nowrap;
 }
 
-:root[data-vibrancy="off"],
-:root[data-material="solid"] {
-  background: var(--shell);
-}
-
-:root[data-vibrancy="off"] .devyy,
-:root[data-material="solid"] .devyy {
-  background: var(--shell);
-}
-
 :root[data-vibrancy="off"] :is(.titlebar, .sidebar, .palette),
 :root[data-material="solid"] :is(.titlebar, .sidebar, .palette) {
   -webkit-backdrop-filter: none;
@@ -3781,9 +3775,10 @@ a {
 .editor-surface {
   background: rgba(var(--paper-rgb), var(--editor-opacity, 1));
 }
-:root[data-vibrancy="off"] .devyy,
-:root[data-material="solid"] .devyy {
-  background: var(--shell);
+:root:is([data-vibrancy="off"], [data-material="solid"]),
+:root:is([data-vibrancy="off"], [data-material="solid"])
+  :where(body, #root, .devyy, .titlebar, .activity-bar, .sidebar) {
+  background-color: var(--shell);
 }
 :root[data-vibrancy="off"] .devyy::before,
 :root[data-material="solid"] .devyy::before {
@@ -4223,7 +4218,8 @@ a {
     inset 0 1px 0 var(--line);
 }
 :is(.settings-modal, .palette, .input-modal, .help-modal) {
-  animation: surface-enter var(--enter-duration) var(--ease);
+  animation: var(--surface-enter-animation, surface-enter) var(--enter-duration)
+    var(--ease);
   transform-origin: 50% 15%;
 }
 @keyframes surface-enter {
@@ -5462,7 +5458,8 @@ button.split-tab-indicator:hover {
   animation: none;
 }
 .settings-modal {
-  animation: surface-enter var(--enter-duration) var(--ease);
+  animation: var(--surface-enter-animation, surface-enter) var(--enter-duration)
+    var(--ease);
 }
 
 /* Shared controls: one scale and one material across setup and preferences. */
@@ -8027,6 +8024,9 @@ body {
 .ai-composer textarea {
   width: 100%;
   display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   background: transparent;
   outline: 0;
   border: 0;
@@ -8976,7 +8976,8 @@ body {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.1);
   box-shadow: var(--shadow);
   overflow: hidden;
-  animation: surface-enter var(--enter-duration) var(--ease);
+  animation: var(--surface-enter-animation, surface-enter) var(--enter-duration)
+    var(--ease);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -12160,15 +12161,6 @@ input[type="checkbox"]:disabled {
 :root [data-motion-backdrop],
 :root [data-motion-backdrop] > [role="dialog"] {
   animation: none;
-}
-:root[data-runtime="native"][data-platform="linux"] [data-motion-backdrop] {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  will-change: opacity;
-}
-:root[data-runtime="native"][data-platform="linux"]
-  :is(.settings-inner, .settings-modal, .palette) {
-  will-change: opacity, transform;
 }
 .modal-backdrop[data-closing],
 .ai-modal-backdrop[data-closing],
@@ -16027,8 +16019,8 @@ dialog.devyy-modal {
     [data-state="closed"],
     .ai-usage-embedded
   ) {
-  animation: dialog-enter calc(var(--enter-duration) * 1.5)
-    cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: var(--surface-enter-animation, dialog-enter)
+    calc(var(--enter-duration) * 1.5) cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 dialog.devyy-modal[open][data-modal-motion]::backdrop {
   animation: fade-in 160ms ease-out;
@@ -16060,6 +16052,50 @@ dialog.devyy-modal::backdrop,
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+/* Keep native Linux panels and overlays off WebKitGTK's filter layers. */
+:root[data-runtime="native"][data-platform="linux"]
+  :is(
+    .settings-modal,
+    .palette,
+    .input-modal,
+    .help-modal,
+    .devyy-toast,
+    .cm-editor .cm-panels,
+    .cm-editor .cm-tooltip,
+    .modal-backdrop,
+    .ai-modal-backdrop,
+    .setup-backdrop,
+    .ai-drop-target,
+    .ai-context-preview,
+    .ai-usage-dialog,
+    .ai-workspace,
+    .git-graph,
+    .devyy-confirm,
+    .devyy-dialog-overlay,
+    .extension-progress-card,
+    [data-motion-backdrop]
+  ) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-runtime="native"][data-platform="linux"]
+  :is(.sidebar, .ai-workspace) {
+  transition: none;
+}
+
+:root[data-runtime="native"][data-platform="linux"] .devyy-confirm {
+  inset: 0;
+  height: fit-content;
+  margin: auto;
+  translate: none;
+}
+
+:root[data-runtime="native"][data-platform="linux"] .ai-stream-word {
+  animation-name: fade-in;
+  will-change: auto;
+}
+
 .devyy-modal-heading {
   display: flex;
   align-items: flex-start;

@@ -62,6 +62,8 @@ async function fixture(page: Page) {
             };
           if (command === "read_file")
             return { content: "fn main() {}", modified: "1" };
+          if (command === "git_status")
+            return { branch: "main", ahead: 0, behind: 0, changes: [] };
           if (command === "terminal_create") return ++serial;
           if (command === "terminal_pid") return 123;
           if (command === "extension_host_request") {
@@ -405,6 +407,16 @@ test("native extension terminals survive renderer initialization and close only 
       ),
     ),
   ).toBe(false);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("devyy-extension-event", {
+        detail: {
+          event: "terminalShow",
+          payload: { id: "fixture.native-terminal" },
+        },
+      }),
+    ),
+  );
   await page
     .getByRole("button", { name: "Close Native extension shell", exact: true })
     .click();

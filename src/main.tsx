@@ -25,6 +25,9 @@ import "@fontsource/dm-sans/latin-600.css";
 import "@fontsource/dm-sans/latin-700.css";
 import "./styles.css";
 import { embeddedThemePreview } from "./lib/previewMode";
+import { installLinuxWheelScroll } from "./lib/linuxWheelScroll";
+
+installLinuxWheelScroll();
 
 function reportCrash(
   kind: "error" | "rejection",

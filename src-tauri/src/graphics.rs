@@ -27,14 +27,24 @@ pub(crate) fn configure_window(_window: &tauri::WebviewWindow) -> tauri::Result<
     #[cfg(target_os = "linux")]
     {
         let software = !enabled();
-        if software {
-            _window.with_webview(move |webview| {
-                use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-                if let Some(settings) = webview.inner().settings() {
+        _window.with_webview(move |webview| {
+            use webkit2gtk::glib::prelude::ObjectExt;
+            use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+            let view = webview.inner();
+            // WebKit turns this back on whenever it finds a native tooltip.
+            view.connect_notify_local(Some("has-tooltip"), |view, _| {
+                if view.property::<bool>("has-tooltip") {
+                    view.set_property("has-tooltip", false);
+                }
+            });
+            view.set_property("has-tooltip", false);
+            if let Some(settings) = view.settings() {
+                settings.set_enable_smooth_scrolling(false);
+                if software {
                     settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
                 }
-            })?;
-        }
+            }
+        })?;
     }
     Ok(())
 }

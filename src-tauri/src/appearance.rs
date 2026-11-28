@@ -13,6 +13,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#[cfg(target_os = "linux")]
+#[path = "appearance/linux_material.rs"]
+mod linux_material;
+
 use serde::Serialize;
 use tauri::{Theme, WebviewWindow};
 
@@ -85,10 +89,14 @@ pub fn set_appearance(
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        // Transparent WebKitGTK surfaces can flicker on compositor damage.
-        let _ = vibrancy;
+        #[cfg(target_os = "linux")]
+        let material = linux_material::apply(&window, vibrancy);
+        #[cfg(not(target_os = "linux"))]
+        let material = "solid";
         window
-            .set_background_color(Some(if is_monochrome {
+            .set_background_color(Some(if material != "solid" {
+                tauri::window::Color(0, 0, 0, 0)
+            } else if is_monochrome {
                 tauri::window::Color(0, 0, 0, 255)
             } else if theme == Theme::Dark {
                 tauri::window::Color(27, 28, 30, 255)
@@ -96,7 +104,7 @@ pub fn set_appearance(
                 tauri::window::Color(237, 237, 238, 255)
             }))
             .map_err(|e| e.to_string())?;
-        Ok(Appearance { material: "solid" })
+        Ok(Appearance { material })
     }
 }
 

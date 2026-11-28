@@ -50,8 +50,7 @@ import {
   refreshTerminalProfiles,
 } from "../lib/terminalProfiles";
 import { version } from "../../package.json";
-import { native } from "../lib/native";
-import { supportsWindowVibrancy } from "../lib/appearance";
+import { native, nativeLinux } from "../lib/native";
 import EditorPreview from "./EditorPreview";
 import About from "./About";
 import Credits from "./Credits";
@@ -134,6 +133,7 @@ export default function Preferences({
   const present = useIsPresent();
   const installed = useExtensions();
   const { transition, instant } = useSurfaceMotion();
+  const slide = !instant;
   const pageTransition = {
     type: "tween",
     duration: instant ? 0 : 0.18,
@@ -152,7 +152,7 @@ export default function Preferences({
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean),
     searching = terms.length > 0;
   const matches = controls.filter((c) => {
-    if (!supportsWindowVibrancy && c.section === "Glass") return false;
+    if (nativeLinux && c.key === "glassBlur") return false;
     return searching
       ? terms.every((t) =>
           `${c.label} ${c.description} ${c.keywords} ${c.category}`
@@ -253,14 +253,7 @@ export default function Preferences({
             max={item.max}
             step={item.step}
             value={Number(value)}
-            disabled={
-              [
-                "windowTransparency",
-                "editorTransparency",
-                "overlayTransparency",
-                "glassBlur",
-              ].includes(key) && !settings.vibrancy
-            }
+            disabled={item.section === "Glass" && !settings.vibrancy}
             onChange={(e) => update(key, Number(e.target.value))}
           />
           <output>
@@ -359,8 +352,7 @@ export default function Preferences({
           </button>
         </div>
       );
-    const unavailable = key === "vibrancy" && !supportsWindowVibrancy;
-    const checked = !unavailable && Boolean(value);
+    const checked = Boolean(value);
     return (
       <button
         role="switch"
@@ -368,7 +360,6 @@ export default function Preferences({
         aria-describedby={`setting-${key}-description`}
         aria-checked={checked}
         className={`switch ${checked ? "on" : ""}`}
-        disabled={unavailable}
         onClick={() => update(key, !value)}
       >
         <span />
@@ -514,21 +505,21 @@ export default function Preferences({
               }
               initial={{
                 opacity: 0,
-                y: instant ? 0 : direction * 12,
-                filter: instant ? "none" : "blur(4px)",
+                y: slide ? direction * 12 : 0,
+                filter: slide ? "blur(4px)" : "none",
               }}
               animate={{
                 opacity: 1,
                 y: 0,
-                filter: instant ? "none" : "blur(0px)",
+                filter: slide ? "blur(0px)" : "none",
                 transition: pageTransition,
                 transitionEnd: { filter: "none" },
               }}
               variants={{
                 leave: (d: number) => ({
                   opacity: 0,
-                  y: instant ? 0 : -d * 10,
-                  filter: instant ? "none" : "blur(3px)",
+                  y: slide ? -d * 10 : 0,
+                  filter: slide ? "blur(3px)" : "none",
                   transition: {
                     type: "tween",
                     duration: instant ? 0 : 0.1,
@@ -686,8 +677,8 @@ export default function Preferences({
                     <span>
                       <strong>{item.label}</strong>
                       <small id={`setting-${item.key}-description`}>
-                        {item.key === "vibrancy" && !supportsWindowVibrancy
-                          ? "Window vibrancy is unavailable on Linux."
+                        {item.key === "vibrancy" && nativeLinux
+                          ? "Let the desktop show through. Blur depends on your compositor."
                           : item.description}
                       </small>
                     </span>
