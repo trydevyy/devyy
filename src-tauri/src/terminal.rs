@@ -21,7 +21,7 @@ use std::{
     io::{Read, Write},
     sync::{
         atomic::{AtomicU32, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -38,7 +38,7 @@ pub struct ExtensionTerminalOptions {
 }
 pub struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
 }
 #[derive(Default)]
@@ -192,6 +192,10 @@ fn create_session<R: tauri::Runtime>(
     if options.strict_env.unwrap_or(false) {
         cmd.env_clear();
     }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() {
+        cmd.env_remove("LD_LIBRARY_PATH");
+    }
     #[cfg(windows)]
     configure_windows_shell(&mut cmd, &shell_path, cwd, uses_profile_args)?;
     #[cfg(not(windows))]
@@ -217,7 +221,7 @@ fn create_session<R: tauri::Runtime>(
         id,
         Session {
             master: pty.master,
-            writer,
+            writer: Arc::new(Mutex::new(writer)),
             child,
         },
     );
@@ -226,6 +230,7 @@ fn create_session<R: tauri::Runtime>(
         let mut buf = [0; 8192];
         loop {
             match reader.read(&mut buf) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let _ = events.emit(
@@ -332,7 +337,11 @@ async fn create_remote_terminal<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn terminal_write(id: u32, data: String, state: State<Terminals>) -> Result<(), String> {
+pub async fn terminal_write(
+    id: u32,
+    data: String,
+    state: State<'_, Terminals>,
+) -> Result<(), String> {
     if let Some(remote) = state
         .remote
         .lock()
@@ -343,13 +352,23 @@ pub fn terminal_write(id: u32, data: String, state: State<Terminals>) -> Result<
             .try_send(RemoteTerminalEvent::Input(data))
             .map_err(|error| error.to_string());
     }
-    let mut sessions = state.sessions.lock().map_err(|e| e.to_string())?;
-    let session = sessions.get_mut(&id).ok_or("Terminal has closed")?;
-    session
+    let writer = state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&id)
+        .ok_or("Terminal has closed")?
         .writer
-        .write_all(data.as_bytes())
-        .and_then(|_| session.writer.flush())
-        .map_err(|e| e.to_string())
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut writer = writer.lock().map_err(|e| e.to_string())?;
+        writer
+            .write_all(data.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn terminal_resize(

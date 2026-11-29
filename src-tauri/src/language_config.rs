@@ -44,6 +44,8 @@ pub struct ServerConfig {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_version: Option<String>,
 }
 fn enabled() -> bool {
     true
@@ -93,6 +95,7 @@ pub fn defaults() -> Vec<ServerConfig> {
         custom: false,
         source: None,
         store_id: None,
+        store_version: None,
     })
     .collect()
 }

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { useEffect, useRef, useState } from "react";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers, keymap } from "@codemirror/view";
 import { syntaxHighlighting } from "@codemirror/language";
 import { highlighting } from "./Editor";
@@ -113,102 +113,83 @@ export default function DiffEditor({
       ? (detectContentLanguage(document.modified) ??
         detectContentLanguage(document.original))
       : undefined;
-    void loadDocumentLanguage(path, inferred)
-      .catch(() => null)
-      .then((support) => {
-        if (disposed || !host.current) return;
-        const extensions = [
-          devyySearch(),
-          lineNumbers(),
-          keymap.of(searchKeymap),
-          syntaxHighlighting(highlighting),
-          EditorState.readOnly.of(true),
-          EditorView.editable.of(false),
-          EditorView.theme(
-            {
-              "&": {
-                height: "100%",
-                color: "var(--ink)",
-                backgroundColor: "transparent",
-              },
-              ".cm-scroller": {
-                overflow: "auto",
-                fontFamily: "var(--mono)",
-                fontSize: `${settings.fontSize}px`,
-                lineHeight: String(settings.lineHeight),
-              },
-              ".cm-gutters": {
-                backgroundColor: "transparent",
-                color: "var(--faint)",
-                border: "none",
-              },
-              ".cm-content": { padding: "12px 0" },
-              "&.cm-focused": { outline: "none" },
-            },
-            { dark: settings.theme !== "paper" },
-          ),
-          ...(support ? [support] : []),
-        ];
-        const collapseUnchanged = collapse
-          ? { margin: 3, minSize: 8 }
-          : undefined;
-        if (inline) {
-          const editor = new EditorView({
-            parent: host.current,
-            doc: document.modified,
-            extensions: [
-              ...extensions,
-              unifiedMergeView({
-                original: document.original,
-                mergeControls: false,
-                collapseUnchanged,
-              }),
-            ],
-          });
-          view.current = editor;
-          setCount(getChunks(editor.state)?.chunks.length ?? 0);
-          cleanup = () => editor.destroy();
-        } else {
-          const merge = new MergeView({
-            parent: host.current,
-            a: { doc: document.original, extensions },
-            b: { doc: document.modified, extensions },
+    const language = new Compartment();
+    let editors: EditorView[];
+    const extensions = [
+      devyySearch(),
+      lineNumbers(),
+      keymap.of(searchKeymap),
+      syntaxHighlighting(highlighting),
+      EditorState.readOnly.of(true),
+      EditorView.editable.of(false),
+      EditorView.theme(
+        {
+          "&": {
+            height: "100%",
+            color: "var(--ink)",
+            backgroundColor: "transparent",
+          },
+          ".cm-scroller": {
+            overflow: "auto",
+            fontFamily: "var(--mono)",
+            fontSize: `${settings.fontSize}px`,
+            lineHeight: String(settings.lineHeight),
+          },
+          ".cm-gutters": {
+            backgroundColor: "transparent",
+            color: "var(--faint)",
+            border: "none",
+          },
+          ".cm-content": { padding: "12px 0" },
+          "&.cm-focused": { outline: "none" },
+        },
+        { dark: settings.theme !== "paper" },
+      ),
+      language.of([]),
+    ];
+    const collapseUnchanged = collapse ? { margin: 3, minSize: 8 } : undefined;
+    if (inline) {
+      const editor = new EditorView({
+        parent: host.current,
+        doc: document.modified,
+        extensions: [
+          ...extensions,
+          unifiedMergeView({
+            original: document.original,
+            mergeControls: false,
             collapseUnchanged,
-            highlightChanges: true,
-            gutter: true,
-          });
-          view.current = merge.b;
-          setCount(merge.chunks.length);
-          const syncA = () => {
-            if (
-              Math.abs(
-                merge.b.scrollDOM.scrollTop - merge.a.scrollDOM.scrollTop,
-              ) > 1
-            )
-              merge.b.scrollDOM.scrollTop = merge.a.scrollDOM.scrollTop;
-          };
-          const syncB = () => {
-            if (
-              Math.abs(
-                merge.a.scrollDOM.scrollTop - merge.b.scrollDOM.scrollTop,
-              ) > 1
-            )
-              merge.a.scrollDOM.scrollTop = merge.b.scrollDOM.scrollTop;
-          };
-          merge.a.scrollDOM.addEventListener("scroll", syncA, {
-            passive: true,
-          });
-          merge.b.scrollDOM.addEventListener("scroll", syncB, {
-            passive: true,
-          });
-          cleanup = () => {
-            merge.a.scrollDOM.removeEventListener("scroll", syncA);
-            merge.b.scrollDOM.removeEventListener("scroll", syncB);
-            merge.destroy();
-          };
-        }
-        if (activeRef.current) view.current?.focus();
+          }),
+        ],
       });
+      view.current = editor;
+      editors = [editor];
+      setCount(getChunks(editor.state)?.chunks.length ?? 0);
+      cleanup = () => editor.destroy();
+    } else {
+      const merge = new MergeView({
+        parent: host.current,
+        a: { doc: document.original, extensions },
+        b: { doc: document.modified, extensions },
+        collapseUnchanged,
+        highlightChanges: true,
+        gutter: true,
+      });
+      view.current = merge.b;
+      editors = [merge.a, merge.b];
+      setCount(merge.chunks.length);
+      merge.a.requestMeasure();
+      merge.b.requestMeasure();
+      cleanup = () => merge.destroy();
+    }
+    if (activeRef.current) view.current?.focus();
+    void loadDocumentLanguage(path, inferred)
+      .then((support) => {
+        if (!disposed && support) {
+          for (const editor of editors)
+            editor.dispatch({ effects: language.reconfigure(support) });
+        }
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       view.current = null;

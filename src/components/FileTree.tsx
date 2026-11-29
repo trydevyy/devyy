@@ -19,6 +19,7 @@ import { writeAIContextDrag } from "../lib/aiContext";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
+  ChevronDown,
   MoreHorizontal,
   Plus,
   Pencil,
@@ -73,6 +74,7 @@ export default function FileTree(p: Props) {
   const lastFocused = useRef<string | null>(null);
   const [treeDropActive, setTreeDropActive] = useState(false);
   const [dragging, setDragging] = useState("");
+  const draggedPaths = useRef<string[]>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [moveError, setMoveError] = useState("");
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -84,19 +86,20 @@ export default function FileTree(p: Props) {
     clearTimeout(hoverTimer.current);
     hovered.current = null;
     setDragging("");
+    draggedPaths.current = [];
     setDropTarget(null);
     setTreeDropActive(false);
   }
   function canMove(target: string) {
-    const destination = target
-      ? `${target}/${filename(dragging)}`
-      : filename(dragging);
+    const paths = draggedPaths.current;
     return (
-      !!dragging &&
-      target !== dragging &&
-      !target.startsWith(dragging + "/") &&
-      destination !== dragging
+      paths.every(
+        (path) => target !== path && !target.startsWith(path + "/"),
+      ) && paths.some((path) => path !== moveDestination(path, target))
     );
+  }
+  function moveDestination(path: string, target: string) {
+    return target ? `${target}/${filename(path)}` : filename(path);
   }
   function dragOver(event: React.DragEvent, target: string) {
     const internal = event.dataTransfer.types.includes(FILE_MOVE_MIME);
@@ -128,14 +131,22 @@ export default function FileTree(p: Props) {
       try {
         const data = JSON.parse(event.dataTransfer.getData(FILE_MOVE_MIME));
         if (data.root === p.root && data.path === dragging && canMove(target)) {
-          const destination = target
-            ? `${target}/${filename(data.path)}`
-            : filename(data.path);
+          const paths = draggedPaths.current;
           setMoveError("");
           if (target) setExpanded((old) => new Set([...old, target]));
-          void p
-            .onMove(data.path, destination)
-            .catch((error) => setMoveError(String(error)));
+          void (async () => {
+            const errors: string[] = [];
+            for (const path of paths) {
+              const destination = moveDestination(path, target);
+              if (path === destination) continue;
+              try {
+                await p.onMove(path, destination);
+              } catch (error) {
+                errors.push(`${path} — ${String(error)}`);
+              }
+            }
+            if (errors.length) setMoveError(errors.join("\n"));
+          })();
         }
       } catch {
         setMoveError("Could not move this item. Try again.");
@@ -311,6 +322,18 @@ export default function FileTree(p: Props) {
                 selected.has(file.path) && selected.size > 1
                   ? Array.from(selected)
                   : [file.path];
+              const selectedPaths = new Set(dragPaths);
+              draggedPaths.current = dragPaths.filter((path) => {
+                for (
+                  let slash = path.lastIndexOf("/");
+                  slash >= 0;
+                  slash = path.lastIndexOf("/", slash - 1)
+                ) {
+                  if (selectedPaths.has(path.slice(0, slash))) return false;
+                  if (slash === 0) break;
+                }
+                return true;
+              });
               event.dataTransfer.setData(
                 FILE_MOVE_MIME,
                 JSON.stringify({
@@ -362,7 +385,7 @@ export default function FileTree(p: Props) {
           >
             {file.directory ? (
               <>
-                <ChevronRight size={12} className={open ? "rotated" : ""} />
+                {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 <FileIcon path={file.path} directory expanded={open} compact />
               </>
             ) : (

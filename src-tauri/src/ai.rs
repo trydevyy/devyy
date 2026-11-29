@@ -1171,10 +1171,18 @@ async fn http_chat<R: tauri::Runtime>(
 }
 fn cli(p: &Provider) -> Result<tokio::process::Command, String> {
     let executable = p.executable.trim().trim_matches('"');
+    if p.kind == "antigravity"
+        && std::path::Path::new(executable)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("antigravity"))
+    {
+        return Err("This path points to the Antigravity desktop app. Choose the Antigravity CLI executable (agy).".into());
+    }
     let binary = if executable.is_empty() {
         let names: &[&str] = match p.kind.as_str() {
             "chatgpt" => &["codex"],
-            "antigravity" => &["agy", "antigravity"],
+            "antigravity" => &["agy"],
             _ => &[&p.kind],
         };
         names.iter().find_map(|name| crate::process::executable(name))
@@ -1190,7 +1198,11 @@ fn cli(p: &Provider) -> Result<tokio::process::Command, String> {
     })
     .ok_or_else(|| {
         if executable.is_empty() {
-            format!("Install {}, or choose its executable under AI Providers > Troubleshooting.", p.name)
+            if p.kind == "antigravity" {
+                "Install the Antigravity CLI (agy), or choose its executable under AI Providers > Troubleshooting.".into()
+            } else {
+                format!("Install {}, or choose its executable under AI Providers > Troubleshooting.", p.name)
+            }
         } else {
             format!("The executable configured for {} was not found. Update its path under AI Providers > Troubleshooting.", p.name)
         }

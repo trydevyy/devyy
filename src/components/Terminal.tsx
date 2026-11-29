@@ -260,11 +260,14 @@ export default forwardRef<
       callback.current.onError(e);
       callback.current.onExit?.();
     });
+    let inputQueue = Promise.resolve();
     const input = term.onData((data) => {
-      if (id !== null && !exitedRef.current)
-        void invoke("terminal_write", { id, data }).catch(
-          callback.current.onError,
-        );
+      inputQueue = inputQueue
+        .then(async () => {
+          if (!disposed && id !== null && !exitedRef.current)
+            await invoke("terminal_write", { id, data });
+        })
+        .catch((error) => callback.current.onError(error));
     });
     term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
       if (event.type === "keydown") {

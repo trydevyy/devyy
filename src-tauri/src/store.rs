@@ -331,7 +331,8 @@ async fn install_recipe(app: &AppHandle, recipe: Recipe, replacing: bool) -> Res
         };
         let configuration: language_config::ServerConfig = serde_json::from_value(json!({
             "language": language, "command": command, "args": args, "initializationOptions": initialization,
-            "enabled": true, "custom": true, "source": format!("Store: {}", recipe.name), "storeId": recipe.id
+            "enabled": true, "custom": true, "source": format!("Store: {}", recipe.name),
+            "storeId": recipe.id, "storeVersion": recipe.version
         })).map_err(|error| error.to_string())?;
         language_config::validate(&configuration)?;
         configurations.push(configuration);

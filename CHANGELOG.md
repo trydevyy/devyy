@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.5
+
+- The AI sidebar closes even after an interrupted drag. Linux and Windows handle dropped folders and files through the desktop open flow, and Explorer moves selected files together.
+- Source Control pages large change lists and keeps staging and diff actions available on each page. Split diffs scroll both file versions together.
+- Linux AppImages refresh the Store link handler when launched and use system libraries for npm and other external commands.
+- Folder chevrons change direction without wobbling.
+- Antigravity sign-in resolves the `agy` CLI and opens its terminal login flow.
+- The language-server Store marks configured entries and offers updates when the catalog version changes.
+- Terminal input stays ordered, and an interrupted PTY read no longer ends the session.
+- Windows uses a native window frame for Mica and falls back to a solid theme background if the effect is unavailable.
+
 ## v0.3.0
 
 Devyy starts and scrolls more smoothly, with a redesigned Settings and setup experience, clearer AI usage, and verified in-app updates.

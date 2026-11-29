@@ -14,6 +14,68 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { test, expect } from "@playwright/test";
+
+test("Explorer moves all selected files together", async ({ page }) => {
+  await page.goto("/?playground=1");
+  const cargo = page.locator('.tree-file[title="Cargo.toml"]');
+  const readme = page.locator('.tree-file[title="README.md"]');
+  await cargo.click();
+  await readme.click({
+    modifiers: [process.platform === "darwin" ? "Meta" : "Control"],
+  });
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await cargo.dispatchEvent("dragstart", { dataTransfer: transfer });
+  await page
+    .locator('.tree-file[title="src"]')
+    .locator("..")
+    .dispatchEvent("drop", { dataTransfer: transfer });
+  await expect(
+    page.locator('.tree-file[title="src/Cargo.toml"]'),
+  ).toBeVisible();
+  await expect(page.locator('.tree-file[title="src/README.md"]')).toBeVisible();
+});
+
+test("file drops open separate editor tabs without inserting into the current buffer", async ({
+  page,
+}) => {
+  await page.goto("/?playground=1");
+  const editor = page.locator(".document-workspace .cm-content:visible");
+  await editor.evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["first contents"], "first.txt"));
+    element.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: transfer,
+      }),
+    );
+  });
+  await expect(
+    page.getByRole("tab", { name: "first.txt", exact: true }),
+  ).toBeVisible();
+  await editor.evaluate((element) => {
+    const transfer = new DataTransfer();
+    for (const name of ["second.txt", "third.txt"])
+      transfer.items.add(new File([name], name));
+    element.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: transfer,
+      }),
+    );
+  });
+  await expect(
+    page.getByRole("tab", { name: "second.txt", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "third.txt", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "first.txt", exact: true }).click();
+  await expect(editor).toHaveText("first contents");
+});
+
 test("Explorer moves a dirty file into a folder and back without losing its buffer", async ({
   page,
 }) => {

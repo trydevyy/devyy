@@ -13,7 +13,7 @@
         "transparent": true,
         "backgroundColor": "#1b1c1eff",
         "theme": "Dark",
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ]
   }

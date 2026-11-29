@@ -275,6 +275,64 @@ async function nativeFixture(page: import("@playwright/test").Page) {
   });
 }
 
+test("language server catalog labels configured entries and available updates", async ({
+  page,
+}) => {
+  await nativeFixture(page);
+  await page.goto("/?playground=1");
+  await page.evaluate(() => {
+    const ipc = Reflect.get(window, "__TAURI_INTERNALS__");
+    const invoke = ipc.invoke;
+    ipc.invoke = async (command: string, args: unknown) => {
+      if (command === "store_catalog")
+        return [
+          {
+            id: "rust",
+            name: "Rust fixture",
+            icon: "rust",
+            languages: ["rust"],
+            installer: "npm",
+            version: "2.0.0",
+          },
+          {
+            id: "python",
+            name: "Python fixture",
+            icon: "python",
+            languages: ["python"],
+            installer: "path",
+          },
+        ];
+      if (command === "list_language_servers")
+        return [
+          {
+            language: "rust",
+            enabled: true,
+            storeId: "rust",
+            storeVersion: "1.0.0",
+          },
+          { language: "python", enabled: true, storeId: "python" },
+        ];
+      return invoke(command, args);
+    };
+  });
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Language servers", exact: true })
+    .click();
+  await expect(
+    page
+      .locator(".desktop-store-card")
+      .filter({ hasText: "Rust fixture" })
+      .getByRole("button", { name: "Update", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page
+      .locator(".desktop-store-card")
+      .filter({ hasText: "Python fixture" })
+      .getByRole("button", { name: "Configured", exact: true }),
+  ).toBeDisabled();
+});
+
 test("settings catalogs keep their card layouts while responses are pending", async ({
   page,
 }) => {

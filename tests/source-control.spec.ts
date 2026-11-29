@@ -19,9 +19,9 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 async function repository(
   page: Page,
   includeSubmodules = false,
-  { initialBranch = "main", root = "/work/project" } = {},
+  { initialBranch = "main", root = "/work/project", extraChanges = 0 } = {},
 ) {
-  const fixture = { includeSubmodules, initialBranch, root };
+  const fixture = { includeSubmodules, initialBranch, root, extraChanges };
   await page.addInitScript((fixture) => {
     const { includeSubmodules, initialBranch, root } = fixture;
     let callback = 0;
@@ -57,6 +57,11 @@ async function repository(
     let changes = [
       { path: "main.rs", index: "M", worktree: "M" },
       { path: "new.txt", index: "?", worktree: "?" },
+      ...Array.from({ length: fixture.extraChanges }, (_, index) => ({
+        path: `generated/file-${index}.txt`,
+        index: "?",
+        worktree: "?",
+      })),
     ];
     const workspace = {
       root,
@@ -330,6 +335,20 @@ test("Source Control and branch labels fit a narrow Windows workspace", async ({
   ).toBeInViewport();
 });
 
+test("source control pages large working trees without hiding later diff actions", async ({
+  page,
+}) => {
+  await repository(page, false, { extraChanges: 205 });
+  const working = page.getByRole("region", { name: "Working tree changes" });
+  await expect(working.locator(".change-row")).toHaveCount(100);
+  await working.getByRole("button", { name: "Next", exact: true }).click();
+  await working.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(working.locator(".change-row")).toHaveCount(7);
+  await expect(
+    working.getByRole("button", { name: "Stage generated/file-204.txt" }),
+  ).toBeVisible();
+});
+
 test("source control opens highlighted visual diffs and preserves editor buffers", async ({
   page,
 }, testInfo) => {
@@ -356,6 +375,7 @@ test("source control opens highlighted visual diffs and preserves editor buffers
   await expect(diff).toBeVisible();
   await expect(diff.locator(".cm-merge-a")).toContainText("fn staged()");
   await expect(diff.locator(".cm-merge-b")).toContainText("fn saved_working()");
+  await expect(diff.locator(".cm-mergeView")).toHaveCSS("overflow-y", "auto");
   await expect(diff.locator(".cm-changedLine").first()).toBeVisible();
   await page.keyboard.press(`${mod}+f`);
   await expect(diff.locator(".cm-search")).toBeVisible();

@@ -146,6 +146,11 @@ export default function SourceControl({
     (change) => change.worktree.trim() && change.worktree !== "!",
   );
   const incoming = state.behind ?? 0;
+  const [changePages, setChangePages] = useState({ staged: 0, working: 0 });
+  useEffect(
+    () => setChangePages({ staged: 0, working: 0 }),
+    [root, repository],
+  );
   const outgoing = state.ahead ?? 0;
   const canCommit = staged.length > 0 && !!commit.trim();
   const canPull = !!state.upstream;
@@ -158,6 +163,14 @@ export default function SourceControl({
         ? "push"
         : "commit";
   function group(changes: GitChange[], isStaged: boolean) {
+    const key = isStaged ? "staged" : "working";
+    const limit = 100;
+    const last = Math.max(0, Math.ceil(changes.length / limit) - 1);
+    const page = Math.min(changePages[key], last);
+    const navigate = (offset: number, button: HTMLButtonElement) => {
+      setChangePages((pages) => ({ ...pages, [key]: page + offset }));
+      button.closest(".scm-group")?.scrollIntoView({ block: "start" });
+    };
     return (
       <section
         className="scm-group"
@@ -175,7 +188,7 @@ export default function SourceControl({
             {isStaged ? <Minus size={13} /> : <Plus size={13} />}
           </button>
         </div>
-        {changes.map((change) => (
+        {changes.slice(page * limit, (page + 1) * limit).map((change) => (
           <div
             className="change-row"
             key={change.path}
@@ -253,6 +266,28 @@ export default function SourceControl({
             </button>
           </div>
         ))}
+        {last > 0 && (
+          <div className="scm-change-pages">
+            <button
+              className="setting-action"
+              disabled={page === 0}
+              onClick={(event) => navigate(-1, event.currentTarget)}
+            >
+              Previous
+            </button>
+            <span>
+              {page * limit + 1}–{Math.min((page + 1) * limit, changes.length)}{" "}
+              of {changes.length}
+            </span>
+            <button
+              className="setting-action"
+              disabled={page === last}
+              onClick={(event) => navigate(1, event.currentTarget)}
+            >
+              Next
+            </button>
+          </div>
+        )}
       </section>
     );
   }

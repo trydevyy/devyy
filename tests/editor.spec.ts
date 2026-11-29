@@ -470,6 +470,10 @@ test("Linux desktop vibrancy toggles the window material while dialogs stay shar
     "background-color",
     /^color\(srgb .* \/ 0\.25\)$/,
   );
+  await expect(page.locator(".context-menu")).toHaveCSS(
+    "backdrop-filter",
+    "blur(40px)",
+  );
   await expect(
     page.locator("svg[data-context-glass] feGaussianBlur"),
   ).toHaveAttribute("stdDeviation", "40");

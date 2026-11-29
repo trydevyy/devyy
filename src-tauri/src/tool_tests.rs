@@ -138,18 +138,28 @@ fn terminal_runs_a_real_shell_and_closes_it() {
     call(
         &view,
         "terminal_write",
+        json!({"id":id,"data":"sh -c 'printf \"\\122\\105\\101\\104\\131\\012\"; exec sleep 30'\r"}),
+    );
+    let expect_output = |marker: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = String::new();
+        while !output.contains(marker) {
+            let raw = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            let payload: Value = serde_json::from_str(&raw).unwrap();
+            let bytes: Vec<u8> = serde_json::from_value(payload["data"].clone()).unwrap();
+            output.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    };
+    expect_output("READY");
+    call(&view, "terminal_write", json!({"id":id,"data":"\u{3}"}));
+    call(
+        &view,
+        "terminal_write",
         json!({"id":id,"data":"printf '\\104\\105\\126\\131\\131\\137\\117\\113\\012'\r"}),
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut output = String::new();
-    while !output.contains("DEVYY_OK") {
-        let raw = rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
-        let payload: Value = serde_json::from_str(&raw).unwrap();
-        let bytes: Vec<u8> = serde_json::from_value(payload["data"].clone()).unwrap();
-        output.push_str(&String::from_utf8_lossy(&bytes));
-    }
+    expect_output("DEVYY_OK");
     call(&view, "terminal_close", json!({"id":id}));
 }
 #[test]

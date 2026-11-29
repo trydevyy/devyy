@@ -100,6 +100,21 @@ pub fn run() {
         .manage(extension_host::ExtensionHost::with_failure_reporting(
             crash_report::extension_failure,
         ))
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) =
+                    event
+                {
+                    associations::enqueue(
+                        window.app_handle(),
+                        paths
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect(),
+                    );
+                }
+            }
+        })
         .setup(|app| {
             crash_report::install(app.handle());
             menus::install(app.handle())?;
@@ -112,9 +127,12 @@ pub fn run() {
                 let handler = process::command("xdg-mime")
                     .args(["query", "default", "x-scheme-handler/devyy"])
                     .output();
-                if handler.is_ok_and(|response| {
-                    response.status.success() && response.stdout.iter().all(u8::is_ascii_whitespace)
-                }) {
+                if app.env().appimage.is_some()
+                    || handler.is_ok_and(|response| {
+                        response.status.success()
+                            && response.stdout.iter().all(u8::is_ascii_whitespace)
+                    })
+                {
                     let _ = app.deep_link().register_all();
                 }
             }

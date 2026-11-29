@@ -1,6 +1,6 @@
 [package]
 name = "devyy"
-version = "0.3.0"
+version = "0.3.5"
 description = "Devyy, a modern developer editor and IDE"
 authors = ["Devyy contributors"]
 homepage = "https://www.devyy.dev"
@@ -80,7 +80,7 @@ features = ["sync-secret-service", "crypto-rust", "vendored"]
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Tauri CLI 2.12 merges direct target features when bundling Linux. It skips

@@ -41,6 +41,10 @@ test("AI sidebar animates like the file sidebar and drag peeks are temporary and
     });
   await fileDrag();
   await expect(panel).toHaveAttribute("aria-hidden", "false");
+  await page.getByRole("button", { name: "Close AI sidebar" }).click();
+  await expect(panel).toHaveAttribute("aria-hidden", "true");
+  await fileDrag();
+  await expect(panel).toHaveAttribute("aria-hidden", "false");
   await page.evaluate(() => window.dispatchEvent(new DragEvent("dragend")));
   await expect(panel).toHaveAttribute("aria-hidden", "true");
   await fileDrag();

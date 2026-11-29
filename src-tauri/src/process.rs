@@ -195,6 +195,10 @@ pub fn command(binary: &str) -> Command {
     let path = executable(binary).unwrap_or_else(|| PathBuf::from(binary));
     #[allow(unused_mut)]
     let mut command = Command::new(path);
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_some() {
+        command.env_remove("LD_LIBRARY_PATH");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -213,6 +217,10 @@ pub(crate) fn background_command(binary: &str) -> Command {
         if let Some(path) = executable(binary) {
             let mut command = Command::new(nice);
             command.args(["-n", "5"]).arg(path);
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("APPIMAGE").is_some() {
+                command.env_remove("LD_LIBRARY_PATH");
+            }
             return command;
         }
     }

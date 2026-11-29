@@ -135,6 +135,7 @@ async function fixture(
       let runtimeInstalled = !missingRuntime;
       let workspaceAccess: string | undefined;
       let globalWorkspaceAccess = false;
+      let openTargets: { path: string; directory: boolean }[] = [];
       let defaultRust = false;
       let chatgptConnected = false;
       let resolveChat: (() => void) | undefined,
@@ -147,6 +148,10 @@ async function fixture(
         isTauri: true,
         aiFixture: {
           calls,
+          openTargets(targets: typeof openTargets) {
+            openTargets = targets;
+            emit("devyy-open-targets", null);
+          },
           finishSignIn() {
             emit("terminal-exit", { id: terminalSerial, success: true });
           },
@@ -267,7 +272,7 @@ async function fixture(
             }
             if (command === "set_appearance") return { material: "solid" };
             if (command === "plugin:dialog|open") return "/fixture";
-            if (command === "take_open_targets") return [];
+            if (command === "take_open_targets") return openTargets.splice(0);
             if (command === "ai_workspace_default") {
               if (typeof args.full === "boolean") {
                 globalWorkspaceAccess = args.full;
@@ -562,6 +567,40 @@ async function start(page: Page) {
     page.getByRole("textbox", { name: "Message Devyy AI" }),
   ).toBeVisible();
 }
+test("desktop open targets handle a dropped folder, single file, and multiple files", async ({
+  page,
+}) => {
+  await fixture(page);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).aiFixture.calls.some(
+          ({ command }: { command: string }) => command === "take_open_targets",
+        ),
+      ),
+    )
+    .toBe(true);
+  const drop = (targets: { path: string; directory: boolean }[]) =>
+    page.evaluate(
+      (paths) => (window as any).aiFixture.openTargets(paths),
+      targets,
+    );
+  await drop([{ path: "/fixture", directory: true }]);
+  await expect(page.locator(".project-title")).toContainText("fixture");
+  await drop([{ path: "/fixture/single.txt", directory: false }]);
+  await expect(
+    page.getByRole("tab", { name: "single.txt", exact: true }),
+  ).toBeVisible();
+  await drop(
+    ["first.txt", "second.txt"].map((name) => ({
+      path: `/fixture/${name}`,
+      directory: false,
+    })),
+  );
+  for (const name of ["first.txt", "second.txt"])
+    await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+});
+
 test("native startup shows home and opens real projects with a compact AI gutter", async ({
   page,
 }) => {

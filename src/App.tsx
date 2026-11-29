@@ -2801,8 +2801,14 @@ export default function App() {
       },
     });
   }
-  async function moveItem(path: string, newPath: string) {
+  async function moveItem(
+    path: string,
+    newPath: string,
+    expectedRoot = wsRef.current.root,
+  ) {
     const root = wsRef.current.root;
+    if (root !== expectedRoot)
+      throw new Error("The workspace changed during the move.");
     if (busyRef.current)
       throw new Error("Wait for the project to finish opening.");
     if (path === newPath) return;
@@ -2816,12 +2822,12 @@ export default function App() {
     const parent = newPath.split("/").slice(0, -1).join("/");
     if (
       parent &&
-      !workspace.files.some((f) => f.directory && f.path === parent)
+      !wsRef.current.files.some((f) => f.directory && f.path === parent)
     )
       throw new Error("The parent folder must already exist.");
     if (newPath.startsWith(path + "/"))
       throw new Error("A folder cannot be moved into itself.");
-    if (workspace.files.some((f) => f.path === newPath))
+    if (wsRef.current.files.some((f) => f.path === newPath))
       throw new Error("That path already exists.");
     if (
       tabsRef.current.some(
@@ -2841,8 +2847,13 @@ export default function App() {
           : p;
     for (const t of tabsRef.current.filter((t) => replace(t.path) !== t.path))
       await closeDocument(t.path).catch(() => {});
+    tabsRef.current = tabsRef.current.map((t) => ({
+      ...t,
+      path: replace(t.path),
+    }));
     setTabs((ts) => ts.map((t) => ({ ...t, path: replace(t.path) })));
-    setActive(replace(active));
+    activeRef.current = replace(activeRef.current);
+    setActive(activeRef.current);
     setFileSplits((groups) => groups.map(([a, b]) => [replace(a), replace(b)]));
     setEditorSplitRatios((ratios) =>
       Object.fromEntries(
@@ -4211,6 +4222,14 @@ export default function App() {
       if (updateHandoff.current) return;
       const target = targetElement(e.target);
       if (
+        e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === "c" &&
+        target.closest(".xterm")
+      )
+        return;
+      if (
         e.isComposing ||
         target.closest("[data-shortcut-recorder], .terminal-session input")
       )
@@ -4318,6 +4337,7 @@ export default function App() {
     const drain = () => {
       queue = queue
         .then(async () => {
+          if (disposed) return;
           const targets =
             await invoke<{ path: string; directory: boolean }[]>(
               "take_open_targets",
@@ -5461,7 +5481,9 @@ export default function App() {
               <>
                 <FileTree
                   root={workspace.root}
-                  onMove={moveItem}
+                  onMove={(path, destination) =>
+                    moveItem(path, destination, workspace.root)
+                  }
                   files={workspace.files}
                   active={active}
                   dirty={dirty}
@@ -5997,10 +6019,19 @@ export default function App() {
                   e.dataTransfer.dropEffect = "copy";
                 }
               }}
-              onDrop={async (e) => {
+              onDropCapture={async (e) => {
                 if (e.dataTransfer.files?.length) {
                   e.preventDefault();
-                  for (const file of Array.from(e.dataTransfer.files)) {
+                  e.stopPropagation();
+                  const files = Array.from(e.dataTransfer.items)
+                    .filter(
+                      (item) =>
+                        item.kind === "file" &&
+                        !item.webkitGetAsEntry?.()?.isDirectory,
+                    )
+                    .map((item) => item.getAsFile())
+                    .filter((file): file is File => file !== null);
+                  for (const file of files) {
                     await handleExternalFileDrop(file);
                   }
                 }

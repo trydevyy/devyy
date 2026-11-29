@@ -67,22 +67,40 @@ pub fn set_appearance(
     }
     #[cfg(target_os = "windows")]
     {
-        let mica =
-            vibrancy && window_vibrancy::apply_mica(&window, Some(theme == Theme::Dark)).is_ok();
+        use windows_sys::Win32::{
+            Graphics::Dwm::DwmExtendFrameIntoClientArea, UI::Controls::MARGINS,
+        };
+        let extend_frame = |margin| {
+            window.hwnd().is_ok_and(|hwnd| {
+                let margins = MARGINS {
+                    cxLeftWidth: margin,
+                    cxRightWidth: margin,
+                    cyTopHeight: margin,
+                    cyBottomHeight: margin,
+                };
+                // The handle belongs to this live Tauri window.
+                unsafe { DwmExtendFrameIntoClientArea(hwnd.0 as _, &margins) >= 0 }
+            })
+        };
+        let mica = vibrancy
+            && extend_frame(-1)
+            && window_vibrancy::apply_mica(&window, None).is_ok()
+            && window
+                .set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
+                .is_ok();
         if !mica {
             let _ = window_vibrancy::clear_mica(&window);
+            extend_frame(0);
+            window
+                .set_background_color(Some(if is_monochrome {
+                    tauri::window::Color(0, 0, 0, 255)
+                } else if theme == Theme::Dark {
+                    tauri::window::Color(27, 28, 30, 255)
+                } else {
+                    tauri::window::Color(237, 237, 238, 255)
+                }))
+                .map_err(|e| e.to_string())?;
         }
-        window
-            .set_background_color(Some(if mica {
-                tauri::window::Color(0, 0, 0, 0)
-            } else if is_monochrome {
-                tauri::window::Color(0, 0, 0, 255)
-            } else if theme == Theme::Dark {
-                tauri::window::Color(27, 28, 30, 255)
-            } else {
-                tauri::window::Color(237, 237, 238, 255)
-            }))
-            .map_err(|e| e.to_string())?;
         Ok(Appearance {
             material: if mica { "mica" } else { "solid" },
         })

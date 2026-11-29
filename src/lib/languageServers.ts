@@ -25,6 +25,7 @@ export interface ServerConfig {
   custom: boolean;
   source?: string;
   storeId?: string;
+  storeVersion?: string;
 }
 export let serverLanguages = new Set([
   "rust",

@@ -98,7 +98,10 @@ export default function AIWorkspace({
     };
   }, [selection, open, viewRetry]);
   useEffect(() => {
-    const toggle = () => setOpen((value) => !value);
+    const toggle = () => {
+      setOpen((value) => !value);
+      setDragPeek(false);
+    };
     window.addEventListener("devyy-ai-toggle", toggle);
     return () => window.removeEventListener("devyy-ai-toggle", toggle);
   }, []);
@@ -130,13 +133,15 @@ export default function AIWorkspace({
     window.addEventListener("dragleave", leave);
     window.addEventListener("dragstart", enter);
     window.addEventListener("dragenter", enter);
-    window.addEventListener("dragend", () => setDragPeek(false));
+    window.addEventListener("dragend", end);
+    window.addEventListener("blur", end);
     window.addEventListener("drop", end, true);
     return () => {
       window.removeEventListener("dragleave", leave);
       window.removeEventListener("dragstart", enter);
       window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragend", () => setDragPeek(false));
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("blur", end);
       window.removeEventListener("drop", end, true);
     };
   }, [peekOnDrag]);
@@ -331,6 +336,7 @@ export default function AIWorkspace({
           aria-label="Close AI sidebar"
           onClick={() => {
             setOpen(false);
+            setDragPeek(false);
             returnFocus.current?.focus();
           }}
         >
