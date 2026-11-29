@@ -198,11 +198,23 @@ export default function AIWorkspace({
     if (!open || selection !== "chat" || handledFocus.current === focusTicket)
       return;
     handledFocus.current = focusTicket;
-    const frame = requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLTextAreaElement>(".ai-workspace textarea")
-        ?.focus(),
-    );
+    let frame = 0;
+    let attempts = 0;
+    const focus = () => {
+      const composer = document.querySelector<HTMLTextAreaElement>(
+        '.ai-workspace textarea[aria-label="Message Devyy AI"]',
+      );
+      composer?.focus();
+      if (
+        composer &&
+        document.activeElement === composer
+      )
+        return;
+      // The panel can still be leaving its inert state when the shortcut fires.
+      // Retry across a few frames so the composer reliably takes focus.
+      if (++attempts < 20) frame = requestAnimationFrame(focus);
+    };
+    frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);
   }, [open, selection, focusTicket]);
   useEffect(() => {
