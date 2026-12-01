@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.6
+
+- Redesigned the in-app update overlay UI and improved `DevyyLogo` component props.
+- Formatted `grid-template-columns` styling in the palette chrome.
+- Updated frontend and Rust dependencies across the editor and installer.
+
 ## v0.3.5
 
 - The AI sidebar closes even after an interrupted drag. Linux and Windows handle dropped folders and files through the desktop open flow, and Explorer moves selected files together.
