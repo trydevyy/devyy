@@ -13,15 +13,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-export default function DevyyLogo({ size = 16 }: { size?: number }) {
+export default function DevyyLogo({
+  size = 16,
+  className,
+  ...props
+}: {
+  size?: number;
+  className?: string;
+  props?: React.SVGAttributes<SVGSVGElement>;
+}) {
   return (
     <svg
-      className="devyy-logo"
+      className={className ?? "devyy-logo"}
       width={size}
       height={size}
       viewBox="0 0 64 64"
       aria-hidden="true"
       focusable="false"
+      {...props}
     >
       <path
         d="M32 12v40M14.7 22l34.6 20M14.7 42l34.6-20"

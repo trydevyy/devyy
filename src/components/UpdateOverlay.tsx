@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { NativeModal, ModalBody, ModalHeader } from "./ui/ModalSurface";
-import { Asterisk } from "lucide-react";
+import { useEffect } from "react";
 import type { UpdateProgress } from "../lib/buildInfo";
+import DevyyLogo from "./DevyyLogo";
 
 const stages: Record<UpdateProgress["stage"], string> = {
   checking: "Checking release files",
@@ -40,35 +40,37 @@ export default function UpdateOverlay({
     progress.total && progress.stage === "downloading"
       ? Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))
       : undefined;
+
+  useEffect(() => {
+    if (!error) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [error, onClose]);
+
   return (
-    <NativeModal
+    <div
       className="update-overlay"
-      aria-labelledby="update-heading"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (error) onClose();
-      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={
+        error ? "Update couldn’t finish" : `Updating to Devyy ${version}`
+      }
     >
-      <ModalHeader
-        id="update-heading"
-        title={
-          error ? "Update couldn’t finish" : `Updating to Devyy ${version}`
-        }
-        icon={<Asterisk size={18} />}
-        onClose={error ? onClose : undefined}
-        closeLabel="Close update"
-      />
-      <ModalBody>
+      <div className="update-overlay-content">
+        <DevyyLogo size={72} />
+
         {error ? (
-          <>
+          <div className="update-overlay-error">
             <p role="alert">{error}</p>
             <button className="setting-action" onClick={onClose} autoFocus>
               Close
             </button>
-          </>
+          </div>
         ) : (
-          <>
-            <p role="status">{stages[progress.stage]}</p>
+          <div className="update-overlay-progress-group">
             <div
               className="update-progress"
               role="progressbar"
@@ -81,10 +83,13 @@ export default function UpdateOverlay({
                 <span style={{ width: `${percent}%` }} />
               )}
             </div>
-            {percent !== undefined && <small>{percent}%</small>}
-          </>
+            <p className="update-overlay-status" role="status">
+              {stages[progress.stage]}
+              {percent !== undefined ? ` · ${percent}%` : ""}
+            </p>
+          </div>
         )}
-      </ModalBody>
-    </NativeModal>
+      </div>
+    </div>
   );
 }
