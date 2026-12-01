@@ -17846,10 +17846,9 @@ button[aria-busy="true"]::after {
 .palette-chrome {
   display: grid;
   --palette-side-width: calc(78px + 96px * var(--ui-text-scale, 1));
-  grid-template-columns: minmax(var(--palette-side-width), 1fr) minmax(
-      0,
-      2.2fr
-    ) minmax(var(--palette-side-width), 1fr);
+  grid-template-columns:
+    minmax(var(--palette-side-width), 1fr) minmax(0, 2.2fr)
+    minmax(var(--palette-side-width), 1fr);
   grid-template-areas: "modes search close";
   align-items: center;
   gap: 8px;
