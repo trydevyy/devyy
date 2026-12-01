@@ -261,6 +261,7 @@ async function fixture(
     { lsp, dependencyTree, pendingStartup },
   );
   await page.goto("/");
+  await page.locator("button").first().waitFor({ state: "visible" });
   await page.keyboard.press(`${mod}+o`);
   await expect(page.locator('.tree-file[title="main.rs"]')).toBeVisible();
   await page.waitForFunction(
