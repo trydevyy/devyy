@@ -118,10 +118,12 @@ test("compact search and Settings retain the workbench and remove decorative lab
   page,
 }) => {
   await page.goto("/?playground=1");
-  await page.keyboard.press(`${mod}+p`);
+  await page.getByRole("button", { name: "Search files", exact: true }).click();
   const palette = page.getByRole("dialog", { name: "Go to file", exact: true });
-  expect((await palette.boundingBox())!.width).toBeGreaterThanOrEqual(680);
-  expect((await palette.boundingBox())!.width).toBeLessThanOrEqual(740);
+  await expect(palette).toBeVisible();
+  const { width } = (await palette.boundingBox())!;
+  expect(width).toBeGreaterThanOrEqual(680);
+  expect(width).toBeLessThanOrEqual(740);
   await expect(palette).not.toContainText("YOUR WORKSPACE");
   expect(
     (await palette.getByRole("option").first().boundingBox())!.height,
@@ -134,9 +136,12 @@ test("compact search and Settings retain the workbench and remove decorative lab
   await expect(
     page.locator(".settings-eyebrow,.settings-nav-label"),
   ).toHaveCount(0);
-  await expect(
-    page.getByRole("dialog", { name: "Preferences", exact: true }),
-  ).not.toContainText("YOUR DEVELOPER WORKSPACE");
+  const preferences = page.getByRole("dialog", {
+    name: "Preferences",
+    exact: true,
+  });
+  await expect(preferences).toBeVisible();
+  await expect(preferences).not.toContainText("YOUR DEVELOPER WORKSPACE");
   await page.keyboard.press("Escape");
   await page
     .getByRole("tab", { name: "main.rs", exact: true })
