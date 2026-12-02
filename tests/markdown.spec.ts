@@ -121,13 +121,14 @@ test("compact search and Settings retain the workbench and remove decorative lab
   await page.getByRole("button", { name: "Search files", exact: true }).click();
   const palette = page.getByRole("dialog", { name: "Go to file", exact: true });
   await expect(palette).toBeVisible();
+  const firstResult = palette.getByRole("option").first();
+  // Wait for the opening animation to settle before measuring the layout.
+  await firstResult.click({ trial: true });
   const { width } = (await palette.boundingBox())!;
   expect(width).toBeGreaterThanOrEqual(680);
   expect(width).toBeLessThanOrEqual(740);
   await expect(palette).not.toContainText("YOUR WORKSPACE");
-  expect(
-    (await palette.getByRole("option").first().boundingBox())!.height,
-  ).toBeLessThanOrEqual(48);
+  expect((await firstResult.boundingBox())!.height).toBeLessThanOrEqual(48);
   await page.screenshot({ path: "artifacts/devyy-search.png" });
   await page.keyboard.press("Escape");
   await page.keyboard.press(`${mod}+,`);
