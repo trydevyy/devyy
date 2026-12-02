@@ -411,6 +411,8 @@ pub async fn extension_host_request(
         "editorViewport",
         "documentSaved",
         "readDocument",
+        "readConfiguration",
+        "updateConfiguration",
         "saveVirtualDocument",
         "fileOperations",
         "handleUri",
@@ -459,7 +461,7 @@ pub async fn extension_host_request(
             }
             slot.as_ref().unwrap().clone()
         };
-        if matches!(method.as_str(), "restart" | "status" | "activateLanguage" | "activateWorkspace" | "command" | "tree" | "treeCommand" | "resolveView" | "handleUri") {
+        if matches!(method.as_str(), "restart" | "status" | "activateLanguage" | "activateWorkspace" | "command" | "tree" | "treeCommand" | "resolveView" | "handleUri" | "readConfiguration" | "updateConfiguration") {
             let mut initialized = client.initialized.lock().map_err(|e| e.to_string())?;
             if !*initialized {
                 let enabled: Vec<_> = crate::extensions::for_app(&app)?.into_iter().filter(|e| e.enabled).collect();

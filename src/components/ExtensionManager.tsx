@@ -257,11 +257,16 @@ export default function ExtensionManager({
             );
             const update = local && local.version !== extension.version;
             return (
-              <article className="extension-row" key={id + (extension.source || "")}>
+              <article
+                className="extension-row"
+                key={id + (extension.source || "")}
+              >
                 <div className="extension-icon">
-                  {extension.files?.icon?.startsWith(
-                    "https://open-vsx.org/",
-                  ) ? (
+                  {extension.files?.icon &&
+                  (extension.files.icon.startsWith("https://open-vsx.org/") ||
+                    /^data:image\/(?:png|svg\+xml);base64,/.test(
+                      extension.files.icon,
+                    )) ? (
                     <img
                       src={extension.files.icon}
                       alt=""
