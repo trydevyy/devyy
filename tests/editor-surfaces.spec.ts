@@ -453,7 +453,7 @@ test("Codex and Claude panels open in the editor and settings render their decla
     .getByRole("region", { name: "Settings", exact: true });
   await expect(settings).toBeVisible();
   const toggle = settings.getByRole("switch", {
-    name: "chatgpt.runCodex",
+    name: "Run Codex",
     exact: true,
   });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -465,9 +465,10 @@ test("Codex and Claude panels open in the editor and settings render their decla
     method: "openSettings",
     params: { query: "claudeCode.useTerminal" },
   });
+  await settings.getByRole("button", { name: /Claude Code/ }).click();
   await expect(
     settings.getByRole("switch", {
-      name: "claudeCode.useTerminal",
+      name: "Use Terminal",
       exact: true,
     }),
   ).toBeVisible();

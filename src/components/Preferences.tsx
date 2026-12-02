@@ -151,7 +151,9 @@ export default function Preferences({
   const [extensionId, setExtensionId] = useState<string>();
   const selectedExtension =
     category === "extensions"
-      ? installed.find((ext) => ext.id === extensionId)
+      ? installed.find(
+          (ext) => ext.id.toLowerCase() === extensionId?.toLowerCase(),
+        )
       : undefined;
   const navigationGroups = settingsGroups.map((group) => ({
     ...group,
@@ -180,7 +182,10 @@ export default function Preferences({
     ? `extension-${selectedExtension.id}`
     : category;
   useEffect(() => {
-    if (present) setQuery(initialQuery);
+    if (!present) return;
+    const requestedExtension = /^@ext:([^\s]+)$/i.exec(initialQuery.trim());
+    setExtensionId(requestedExtension?.[1].toLowerCase());
+    setQuery(requestedExtension ? "" : initialQuery);
   }, [initialQuery, present]);
   const shells = useTerminalProfiles();
   const [recording, setRecording] = useState<CommandId | null>(null),
