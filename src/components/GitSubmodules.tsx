@@ -218,6 +218,7 @@ export default function GitSubmodules({
                 <button
                   className="primary"
                   type="submit"
+                  aria-busy={busy}
                   disabled={busy || !url.trim() || !path.trim()}
                 >
                   <Check size={12} /> Add submodule

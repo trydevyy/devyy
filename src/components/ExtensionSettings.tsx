@@ -246,16 +246,16 @@ function ExtensionSetting({
   const serialize = (value: unknown) =>
     typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "");
   const [draft, setDraft] = useState(() => serialize(value));
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"save" | "reset" | null>(null);
   useEffect(() => setDraft(serialize(value)), [value]);
   const save = async (value: unknown, reset = false) => {
-    setBusy(true);
+    setBusy(reset ? "reset" : "save");
     try {
       await onSave(value, reset);
     } catch (error) {
       showError(error);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const numeric = property.type === "number" || property.type === "integer";
@@ -272,7 +272,8 @@ function ExtensionSetting({
             aria-checked={!!value}
             aria-label={settingLabel(name)}
             className={`switch ${value ? "on" : ""}`}
-            aria-disabled={busy || undefined}
+            aria-busy={busy === "save"}
+            aria-disabled={!!busy || undefined}
             onClick={() => {
               if (!busy) void save(!value);
             }}
@@ -283,7 +284,7 @@ function ExtensionSetting({
           <Select
             aria-label={settingLabel(name)}
             value={JSON.stringify(value) ?? ""}
-            disabled={busy}
+            disabled={!!busy}
             onChange={(event) => void save(JSON.parse(event.target.value))}
           >
             {property.enum.map((option) => (
@@ -345,7 +346,8 @@ function ExtensionSetting({
             )}
             <button
               className="setting-action"
-              disabled={busy || draft === serialize(value)}
+              aria-busy={busy === "save"}
+              disabled={!!busy || draft === serialize(value)}
               type="submit"
             >
               Save
@@ -357,7 +359,8 @@ function ExtensionSetting({
           className="icon-button"
           aria-label={`Reset ${settingLabel(name)}`}
           title={`Reset ${settingLabel(name)}`}
-          disabled={busy}
+          aria-busy={busy === "reset"}
+          disabled={!!busy}
           onClick={() => void save(undefined, true)}
         >
           <RotateCcw size={13} />

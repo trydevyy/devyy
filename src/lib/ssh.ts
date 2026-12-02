@@ -161,7 +161,7 @@ export function clearSshSessionAuth(id: string) {
 export function sshRemoteFolder(server: SshServer) {
   const path = server.remotePath.trim();
   if (!path || path === "~") return "";
-  return path.replace(/^\/+/, "");
+  return path;
 }
 
 /**

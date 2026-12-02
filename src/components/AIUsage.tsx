@@ -841,6 +841,7 @@ export default function AIUsage({
                           {codex && accountId && native && resets > 0 && (
                             <button
                               type="button"
+                              aria-busy={resetting}
                               disabled={busy || resetting}
                               onClick={() =>
                                 void redeemReset(provider, accountId)

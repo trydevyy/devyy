@@ -36,6 +36,7 @@ export interface Confirmation {
   danger?: boolean;
   rememberLabel?: string;
   onRemember?: () => void;
+  action?: () => Promise<void>;
 }
 export type RequestConfirmation = (options: Confirmation) => Promise<boolean>;
 type Request = Confirmation & {
@@ -48,6 +49,9 @@ const Context = createContext<RequestConfirmation>(() =>
 export const useConfirm = () => useContext(Context);
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const animation = useDialogMotion();
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const [remember, setRemember] = useState(false);
   const [queue, setQueue] = useState<Request[]>([]);
   const requests = useRef<Request[]>([]);
@@ -67,9 +71,30 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     const request = requests.current.shift();
     if (value && remember) request?.onRemember?.();
     request?.resolve(value);
+    setError("");
     setRemember(false);
     setQueue([...requests.current]);
   };
+  async function accept() {
+    if (pending.current) return;
+    const action = requests.current[0]?.action;
+    if (!action) {
+      finish(true);
+      return;
+    }
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      finish(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
   useEffect(
     () => () => {
       requests.current.splice(0).forEach((request) => request.resolve(false));
@@ -85,7 +110,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       <Alert.Root
         open={queue.length > 0}
         onOpenChange={(open) => {
-          if (!open && requests.current.length) finish(false);
+          if (!open && !pending.current && requests.current.length)
+            finish(false);
         }}
       >
         {createPortal(
@@ -97,6 +123,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   onClick={(event) => {
                     if (
                       event.target === event.currentTarget &&
+                      !pending.current &&
                       requests.current.length
                     )
                       finish(false);
@@ -105,7 +132,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </Alert.Overlay>
             )}
             {queue.length > 0 && (
-              <Alert.Content asChild forceMount key="confirmation">
+              <Alert.Content
+                asChild
+                forceMount
+                key="confirmation"
+                onEscapeKeyDown={(event) => {
+                  if (pending.current) event.preventDefault();
+                }}
+              >
                 <MotionModalSurface
                   {...animation}
                   className="devyy-confirm compact-dialog"
@@ -125,11 +159,17 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                     <Alert.Description>
                       {current?.description}
                     </Alert.Description>
+                    {error && (
+                      <p className="form-error" role="alert">
+                        {error}
+                      </p>
+                    )}
                     {current?.rememberLabel && (
                       <label className="confirm-remember">
                         <input
                           type="checkbox"
                           checked={remember}
+                          disabled={busy}
                           onChange={(event) =>
                             setRemember(event.target.checked)
                           }
@@ -141,6 +181,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   <ModalActions>
                     <Alert.Cancel
                       className="devyy-button"
+                      disabled={busy}
                       onClick={(event) => {
                         event.preventDefault();
                         finish(false);
@@ -150,9 +191,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                     </Alert.Cancel>
                     <Alert.Action
                       className={`devyy-button ${current?.danger ? "danger" : "primary"}`}
+                      disabled={busy}
+                      aria-busy={busy}
                       onClick={(event) => {
                         event.preventDefault();
-                        finish(true);
+                        void accept();
                       }}
                     >
                       {current?.confirmLabel ?? "Continue"}

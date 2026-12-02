@@ -62,7 +62,8 @@ export default function ThemeStore({
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [actionError, setActionError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<string>();
+  const busy = pendingAction !== undefined;
   const [preview, setPreview] = useState<StoreTheme | StoreThemeSummary>();
 
   useEffect(() => {
@@ -135,15 +136,16 @@ export default function ThemeStore({
     setOffset(0);
     setQuery("");
   }
-  async function run(action: () => void | Promise<void>) {
-    setBusy(true);
+  async function run(id: string, action: () => void | Promise<void>) {
+    if (busy) return;
+    setPendingAction(id);
     setActionError("");
     try {
       await action();
     } catch (error) {
       setActionError(String(error));
     } finally {
-      setBusy(false);
+      setPendingAction(undefined);
     }
   }
   function localTheme(id: string) {
@@ -182,18 +184,20 @@ export default function ThemeStore({
           {native && (
             <button
               className="setting-action"
-              aria-busy={installing === "import"}
+              aria-busy={pendingAction === "import"}
               disabled={busy || !!installing}
-              onClick={() => void run(importStoreTheme)}
+              onClick={() => void run("import", importStoreTheme)}
             >
               <FolderOpen size={14} /> Import theme JSON
             </button>
           )}
           <button
             className="setting-action"
+            aria-busy={pendingAction === "website"}
+            disabled={busy}
             onClick={() =>
               native
-                ? void run(() => openUrl(url))
+                ? void run("website", () => openUrl(url))
                 : window.open(url, "_blank", "noopener,noreferrer")
             }
           >
@@ -280,9 +284,11 @@ export default function ThemeStore({
               <div className="theme-store-actions">
                 <button
                   className={`extension-install ${applied ? "installed" : ""}`}
-                  aria-busy={installing === entry.id}
+                  aria-busy={pendingAction === `apply:${entry.id}`}
                   disabled={!canApply || busy || !!installing}
-                  onClick={() => void run(() => apply(entry))}
+                  onClick={() =>
+                    void run(`apply:${entry.id}`, () => apply(entry))
+                  }
                 >
                   {applied ? (
                     <Check size={13} />
@@ -300,8 +306,11 @@ export default function ThemeStore({
                     className="setting-action"
                     aria-label={`Remove ${entry.name}`}
                     disabled={busy}
+                    aria-busy={pendingAction === `remove:${entry.id}`}
                     onClick={() =>
-                      void run(() => removeInstalledTheme(entry.id))
+                      void run(`remove:${entry.id}`, () =>
+                        removeInstalledTheme(entry.id),
+                      )
                     }
                   >
                     Remove

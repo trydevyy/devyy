@@ -147,7 +147,7 @@ import {
 } from "./lib/extensionHost";
 import { initializeExtensions, useExtensions } from "./lib/extensions";
 const Preferences = lazy(() => import("./components/Preferences"));
-const RemoteExplorer = lazy(() => import("./components/RemoteExplorer"));
+import RemoteExplorer from "./components/RemoteExplorer";
 import { useAccountSync } from "./lib/account";
 import AccountAvatar from "./components/AccountAvatar";
 import AIWorkspace from "./components/AIWorkspace";
@@ -682,6 +682,8 @@ export default function App() {
     [recent, setRecent] = useState<RecentFolder[]>(() => readRecentFolders()),
     [workspaceScan, setWorkspaceScan] = useState(false),
     [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const openingRecentRef = useRef<RecentFolder | null>(null);
+  const [openingRecent, setOpeningRecent] = useState<RecentFolder | null>(null);
   const [appVersion, setAppVersion] = useState<string>();
   useEffect(() => {
     let mounted = true;
@@ -1469,20 +1471,32 @@ export default function App() {
     return changeWorkspace({ path, remoteName, remoteServerId });
   }
 
-  /**
-   * Opens a history entry. Local folders open directly. Remote workspaces go
-   * back to the Remote Explorer so the saved credentials are reused.
-   */
   async function openRecentFolder(entry: RecentFolder) {
-    if (entry.serverId) {
-      const opened = await requestRemoteOpen(entry.serverId, entry.remotePath);
-      if (!opened)
-        showToast.error(
-          "Open the Remote Explorer to reconnect to this server.",
+    if (openingRecentRef.current) return;
+    openingRecentRef.current = entry;
+    setOpeningRecent(entry);
+    try {
+      if (entry.serverId) {
+        const handled = await requestRemoteOpen(
+          entry.serverId,
+          entry.remotePath,
         );
-      return;
+        if (!handled) showToast.error("This SSH server is no longer saved.");
+      } else {
+        await openFolder(entry.path);
+      }
+    } finally {
+      openingRecentRef.current = null;
+      setOpeningRecent(null);
     }
-    await openFolder(entry.path);
+  }
+
+  function recentIsOpening(entry: RecentFolder) {
+    return (
+      openingRecent?.path === entry.path &&
+      openingRecent?.serverId === entry.serverId &&
+      openingRecent?.remotePath === entry.remotePath
+    );
   }
 
   async function changeWorkspace({
@@ -2983,149 +2997,128 @@ export default function App() {
   }
 
   async function deleteItem(path: string) {
-    const root = wsRef.current.root;
-    const directory = wsRef.current.files.find(
-      (file) => file.path === path,
-    )?.directory;
-    const contains = (candidate: string) =>
-      candidate === path || candidate.startsWith(path + "/");
-    const unsaved = tabsRef.current.some(
-      (tab) =>
-        contains(tab.path) &&
-        (tab.content !== tab.saved || tab.modified === "devyy:new"),
-    );
-    if (
-      (settings.confirmDelete || unsaved) &&
-      !(await ask(
-        `${directory ? "This permanently deletes the folder and everything inside it." : "This permanently deletes the file."}${unsaved ? " Unsaved changes in affected files will be discarded." : ""}`,
-        {
-          title: `Delete ${directory ? "folder" : "file"} “${filename(path)}”?`,
-          confirmLabel: directory ? "Delete folder" : "Delete file",
-          danger: true,
-          rememberLabel: "Do not ask again for file and folder deletion",
-          onRemember: () =>
-            setSettings((value) => ({ ...value, confirmDelete: false })),
-        },
-      ))
-    )
-      return;
-    if (root !== wsRef.current.root || busyRef.current) return;
-    try {
-      if (root === "demo") {
-        setDemo((d) => {
-          return Object.fromEntries(
-            Object.entries(d).filter(([name]) => !contains(name)),
-          );
-        });
-        setWorkspace((w) => ({
-          ...w,
-          files: w.files.filter((f) => !contains(f.path)),
-        }));
-      } else {
-        await invoke("delete_file", { path });
-        await refresh();
-      }
-      const removed = tabsRef.current.filter((tab) => contains(tab.path));
-      const left = tabsRef.current.filter((t) => !contains(t.path));
-      setTabs(left);
-      tabsRef.current = left;
-      setFileSplits((groups) =>
-        removed.reduce(
-          (current, tab) => separateTab(current, tab.path),
-          groups,
-        ),
-      );
-      clearQueuedProblems(contains);
-      setProblems((old) => old.filter((problem) => !contains(problem.path)));
-      setMarkdownModes((old) =>
-        Object.fromEntries(
-          Object.entries(old).filter(([name]) => !contains(name)),
-        ),
-      );
-      setBreakpoints((old) =>
-        Object.fromEntries(
-          Object.entries(old).filter(([name]) => !contains(name)),
-        ),
-      );
-      if (contains(activeRef.current)) setActive(left.at(-1)?.path ?? "");
-      removed.forEach((tab) => void closeDocument(tab.path).catch(() => {}));
-    } catch (e) {
-      notify(e);
-    }
+    await deleteItems([path]);
   }
 
   async function deleteItems(paths: string[]) {
     if (!paths.length) return;
-    if (paths.length === 1) return deleteItem(paths[0]);
     const root = wsRef.current.root;
-    const containsAny = (candidate: string) =>
-      paths.some((p) => candidate === p || candidate.startsWith(p + "/"));
+    const directory =
+      paths.length === 1 &&
+      wsRef.current.files.some(
+        (file) => file.path === paths[0] && file.directory,
+      );
+    const covers = (parent: string, path: string) =>
+      path === parent || path.startsWith(parent + "/");
     const unsaved = tabsRef.current.some(
       (tab) =>
-        containsAny(tab.path) &&
+        paths.some((path) => covers(path, tab.path)) &&
         (tab.content !== tab.saved || tab.modified === "devyy:new"),
     );
-    if (
-      (settings.confirmDelete || unsaved) &&
-      !(await ask(
-        `This permanently deletes the selected items and their contents.${unsaved ? " Unsaved changes in affected files will be discarded." : ""}`,
+    const remaining = new Set(
+      paths.filter(
+        (path) =>
+          !paths.some((parent) => parent !== path && covers(parent, path)),
+      ),
+    );
+    const remove = async () => {
+      if (root !== wsRef.current.root || busyRef.current)
+        throw new Error(
+          "The workspace is unavailable. Try again when it is ready.",
+        );
+      const deleted: string[] = [];
+      const failures: string[] = [];
+      if (root === "demo") {
+        deleted.push(...remaining);
+      } else {
+        for (const path of remaining) {
+          if (root !== wsRef.current.root || busyRef.current) break;
+          try {
+            await invoke("delete_file", { path });
+            deleted.push(path);
+            remaining.delete(path);
+          } catch (error) {
+            failures.push(`${path} — ${String(error)}`);
+          }
+        }
+        if (deleted.length && root === wsRef.current.root) await refresh();
+      }
+
+      if (deleted.length && root === wsRef.current.root) {
+        const contains = (candidate: string) =>
+          deleted.some((path) => covers(path, candidate));
+        if (root === "demo") {
+          setDemo((d) =>
+            Object.fromEntries(
+              Object.entries(d).filter(([name]) => !contains(name)),
+            ),
+          );
+          setWorkspace((w) => ({
+            ...w,
+            files: w.files.filter((file) => !contains(file.path)),
+          }));
+        }
+        const removed = tabsRef.current.filter((tab) => contains(tab.path));
+        const left = tabsRef.current.filter((tab) => !contains(tab.path));
+        setTabs(left);
+        tabsRef.current = left;
+        setFileSplits((groups) =>
+          removed.reduce(
+            (current, tab) => separateTab(current, tab.path),
+            groups,
+          ),
+        );
+        clearQueuedProblems(contains);
+        setProblems((old) => old.filter((problem) => !contains(problem.path)));
+        setMarkdownModes((old) =>
+          Object.fromEntries(
+            Object.entries(old).filter(([name]) => !contains(name)),
+          ),
+        );
+        setBreakpoints((old) =>
+          Object.fromEntries(
+            Object.entries(old).filter(([name]) => !contains(name)),
+          ),
+        );
+        if (contains(activeRef.current)) setActive(left.at(-1)?.path ?? "");
+        removed.forEach((tab) => void closeDocument(tab.path).catch(() => {}));
+      }
+      if (failures.length) throw new Error(failures.join("\n"));
+      if (root !== "demo" && remaining.size)
+        throw new Error(
+          "The workspace changed before all items could be deleted.",
+        );
+    };
+
+    if (settings.confirmDelete || unsaved) {
+      const item = directory ? "folder" : "file";
+      const multiple = paths.length > 1;
+      const description = multiple
+        ? "This permanently deletes the selected items and their contents."
+        : directory
+          ? "This permanently deletes the folder and everything inside it."
+          : "This permanently deletes the file.";
+      await ask(
+        description +
+          (unsaved
+            ? " Unsaved changes in affected files will be discarded."
+            : ""),
         {
-          title: `Delete ${paths.length} items?`,
-          confirmLabel: `Delete ${paths.length} items`,
+          title: multiple
+            ? `Delete ${paths.length} items?`
+            : `Delete ${item} “${filename(paths[0])}”?`,
+          confirmLabel: multiple
+            ? `Delete ${paths.length} items`
+            : `Delete ${item}`,
           danger: true,
+          action: remove,
           rememberLabel: "Do not ask again for file and folder deletion",
           onRemember: () =>
             setSettings((value) => ({ ...value, confirmDelete: false })),
         },
-      ))
-    )
-      return;
-    if (root !== wsRef.current.root || busyRef.current) return;
-    try {
-      if (root === "demo") {
-        setDemo((d) => {
-          return Object.fromEntries(
-            Object.entries(d).filter(([name]) => !containsAny(name)),
-          );
-        });
-        setWorkspace((w) => ({
-          ...w,
-          files: w.files.filter((f) => !containsAny(f.path)),
-        }));
-      } else {
-        for (const p of paths) {
-          try {
-            await invoke("delete_file", { path: p });
-          } catch {}
-        }
-        await refresh();
-      }
-      const removed = tabsRef.current.filter((tab) => containsAny(tab.path));
-      const left = tabsRef.current.filter((t) => !containsAny(t.path));
-      setTabs(left);
-      tabsRef.current = left;
-      setFileSplits((groups) =>
-        removed.reduce(
-          (current, tab) => separateTab(current, tab.path),
-          groups,
-        ),
       );
-      clearQueuedProblems(containsAny);
-      setProblems((old) => old.filter((problem) => !containsAny(problem.path)));
-      setMarkdownModes((old) =>
-        Object.fromEntries(
-          Object.entries(old).filter(([name]) => !containsAny(name)),
-        ),
-      );
-      setBreakpoints((old) =>
-        Object.fromEntries(
-          Object.entries(old).filter(([name]) => !containsAny(name)),
-        ),
-      );
-      if (containsAny(activeRef.current)) setActive(left.at(-1)?.path ?? "");
-      removed.forEach((tab) => void closeDocument(tab.path).catch(() => {}));
-    } catch (e) {
-      notify(e);
+    } else {
+      await remove().catch(notify);
     }
   }
 
@@ -4658,11 +4651,7 @@ export default function App() {
     if (!serverId || !root) return;
     const remotePath = `${root.replace(/\/$/, "")}/${relativePath}`;
     const opened = await requestRemoteOpen(serverId, remotePath);
-    if (opened) {
-      showToast.success(`Project folder set to ${remotePath}`);
-      return;
-    }
-    showToast.error("Could not update the SSH project folder.");
+    if (!opened) showToast.error("This SSH server is no longer saved.");
   }
   function tabMenu(e: React.MouseEvent, path: string) {
     const order = fileTabGroups.flat();
@@ -5201,6 +5190,8 @@ export default function App() {
                 type="button"
                 className="project-title"
                 aria-label="Choose workspace"
+                aria-busy={!!openingRecent}
+                disabled={!!openingRecent}
                 aria-haspopup="menu"
                 aria-expanded={workspaceMenuOpen}
               >
@@ -5224,6 +5215,8 @@ export default function App() {
                 {recent.slice(0, 8).map((entry) => (
                   <button
                     key={`${entry.serverId ?? "local"}:${entry.path}`}
+                    disabled={!!openingRecent}
+                    aria-busy={recentIsOpening(entry)}
                     type="button"
                     className="header-menu-item"
                     onClick={() => {
@@ -5812,23 +5805,14 @@ export default function App() {
               )}
             </div>
           )}
-          {section === "remote" && (
-            <div className="sidebar-content">
-              <Suspense
-                fallback={
-                  <Skeleton variant="sidebar" label="Loading remote explorer" />
-                }
-              >
-                <RemoteExplorer
-                  activeServerId={
-                    workspace.remotePath ? activeServerId : undefined
-                  }
-                  onOpenFolder={openFolder}
-                  onDisconnect={() => changeWorkspace({ disconnect: true })}
-                />
-              </Suspense>
-            </div>
-          )}
+          <div className="sidebar-content" hidden={section !== "remote"}>
+            <RemoteExplorer
+              visible={sidebar && section === "remote"}
+              activeServerId={workspace.remotePath ? activeServerId : undefined}
+              onOpenFolder={openFolder}
+              onDisconnect={() => changeWorkspace({ disconnect: true })}
+            />
+          </div>
           {section === "git" && (
             <div className="sidebar-content">
               {workspace.root === "demo" && !playground ? (
@@ -6341,6 +6325,8 @@ export default function App() {
                         {recent.map((entry) => (
                           <button
                             key={`${entry.serverId ?? "local"}:${entry.path}`}
+                            disabled={!!openingRecent}
+                            aria-busy={recentIsOpening(entry)}
                             title={entry.serverId ? entry.path : entry.path}
                             onClick={() => void openRecentFolder(entry)}
                           >

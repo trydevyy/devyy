@@ -17329,6 +17329,7 @@ button[aria-busy="true"] {
   isolation: isolate;
   overflow: hidden;
   opacity: 0.68;
+  filter: saturate(0.35);
 }
 
 button[aria-busy="true"]::after {

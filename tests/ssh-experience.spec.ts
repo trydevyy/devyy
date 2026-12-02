@@ -36,6 +36,7 @@ test("the SSH sign-in dialog shows only the selected credentials", async ({
     );
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         metadata: {
           currentWindow: { label: "main" },
@@ -108,6 +109,7 @@ test("the SSH server dialog offers the discovered sign-in methods", async ({
   await page.addInitScript(() => {
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         metadata: {
           currentWindow: { label: "main" },
@@ -170,8 +172,23 @@ test("the folder history keeps remote workspaces next to local folders", async (
         { path: "/work/local" },
       ]),
     );
+    localStorage.setItem(
+      "devyy.ssh.servers",
+      JSON.stringify([
+        {
+          id: "server",
+          label: "Build server",
+          host: "server.example.test",
+          user: "dev",
+          sshPort: 22,
+          remotePath: "/default",
+        },
+      ]),
+    );
+    let attempts = 0;
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         metadata: {
           currentWindow: { label: "main" },
@@ -180,7 +197,30 @@ test("the folder history keeps remote workspaces next to local folders", async (
         transformCallback: () => 1,
         unregisterCallback: () => {},
         unregisterListener: () => {},
-        invoke: async (command: string) => {
+        invoke: async (
+          command: string,
+          args: { remotePath?: string; options?: { password?: string } },
+        ) => {
+          if (command === "ssh_open_workspace") {
+            if (args.remotePath !== "/srv/app")
+              throw Error("Incorrect history path");
+            if (++attempts === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 600));
+              throw "SSH_AUTH:Password required";
+            }
+            if (args.options?.password !== "test-password")
+              throw "SSH_AUTH:Incorrect password";
+            return "/__devyy_ssh__/build";
+          }
+          if (command === "ssh_auth_options")
+            return { preferred: "password", available: ["password"] };
+          if (command === "open_workspace")
+            return {
+              root: "/__devyy_ssh__/build",
+              name: "Build server",
+              remotePath: "/srv/app",
+              files: [],
+            };
           if (command === "account_request") return null;
           if (command === "plugin:event|listen") return 1;
           return [];
@@ -200,12 +240,23 @@ test("the folder history keeps remote workspaces next to local folders", async (
   await expect(
     recent.getByRole("button", { name: /\/work\/local/ }),
   ).toBeVisible();
+  const project = recent.getByRole("button", { name: /Build server/ });
+  await project.click();
+  await expect(project).toBeDisabled();
+  await expect(project).toHaveAttribute("aria-busy", "true");
+  const signIn = page.getByRole("dialog", { name: "Sign in to SSH" });
+  await expect(signIn).toBeVisible();
+  await signIn.getByLabel("Account password").fill("test-password");
+  await signIn.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Build server");
+  await expect(signIn).toBeHidden();
 });
 
-test("a folder in a remote workspace can become the SSH project folder", async ({
+test("remote folder actions remain available and show progress during deletion", async ({
   page,
 }) => {
-  const calls: { command: string; args: Record<string, unknown> }[] = [];
   await page.addInitScript(() => {
     const path = "/virtual/devyy-ssh";
     const server = {
@@ -219,8 +270,10 @@ test("a folder in a remote workspace can become the SSH project folder", async (
       remotePath: "/work",
     };
     localStorage.setItem("devyy.ssh.servers", JSON.stringify([server]));
+    let removed = false;
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         metadata: {
           currentWindow: { label: "main" },
@@ -234,6 +287,7 @@ test("a folder in a remote workspace can become the SSH project folder", async (
             command,
             args,
           });
+          if (command === "git_status") throw new Error("Not a Git repository");
           if (command === "account_request") return null;
           if (command === "ssh_auth_options")
             return {
@@ -249,6 +303,11 @@ test("a folder in a remote workspace can become the SSH project folder", async (
               summary: "Devyy will sign in with your private key.",
             };
           if (command === "ssh_open_workspace") return path;
+          if (command === "delete_file") {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            removed = true;
+            return null;
+          }
           if (command === "read_file")
             return { content: "fn main() {}", modified: "devyy:new" };
           if (["open_workspace", "refresh_workspace"].includes(command))
@@ -257,7 +316,9 @@ test("a folder in a remote workspace can become the SSH project folder", async (
               name: server.label,
               remotePath: server.remotePath,
               files: [
-                { path: "src", name: "src", directory: true },
+                ...(!removed
+                  ? [{ path: "src", name: "src", directory: true }]
+                  : []),
                 { path: "README.md", name: "README.md", directory: false },
               ],
             };
@@ -268,15 +329,19 @@ test("a folder in a remote workspace can become the SSH project folder", async (
     });
     (window as unknown as { sshCalls: unknown[] }).sshCalls = [];
   });
-  await page.goto("/?playground=1");
+  await page.goto("/");
   await page
     .getByRole("button", { name: "Remote Explorer", exact: true })
     .click();
   const ssh = page.getByRole("region", { name: "SSH servers" });
   await ssh.getByRole("button", { name: "Build server", exact: true }).click();
-  // The workspace is open over SSH now.
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Build server");
   await page.getByRole("button", { name: "Explorer", exact: true }).click();
-  const folder = page.locator('.tree-row[data-folder="true"]').first();
+  const folder = page
+    .locator('.tree-row[data-folder="true"]')
+    .filter({ hasText: /^src$/ });
   await expect(folder).toBeVisible({ timeout: 15000 });
   await folder.click({ button: "right" });
   const menu = page.getByRole("menu");
@@ -284,4 +349,17 @@ test("a folder in a remote workspace can become the SSH project folder", async (
   await expect(
     menu.getByRole("menuitem", { name: "Set as SSH project folder" }),
   ).toBeVisible();
+  await menu
+    .getByRole("menuitem", { name: "Delete folder", exact: true })
+    .click();
+  const confirm = page.getByRole("alertdialog", { name: /Delete folder/ });
+  const button = confirm.getByRole("button", {
+    name: "Delete folder",
+    exact: true,
+  });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await expect(button).toBeDisabled();
+  await expect(confirm).toBeHidden();
+  await expect(folder).toHaveCount(0);
 });

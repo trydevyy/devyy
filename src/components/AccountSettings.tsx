@@ -69,7 +69,10 @@ export default function AccountSettings({
   const profile = useAccountProfile();
   const options = useSyncOptions();
   const extensions = useExtensions();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<
+    "manage" | "sign-out" | "upload" | "apply" | null
+  >(null);
+  const busy = pending !== null;
   const [filter, setFilter] = useState("");
   const visible = localPreferences.filter((item) =>
     item.label.toLowerCase().includes(filter.trim().toLowerCase()),
@@ -82,14 +85,18 @@ export default function AccountSettings({
     .filter(({ items }) => items.length > 0);
   const update = (patch: Partial<typeof options>) =>
     saveSyncOptions({ ...options, ...patch });
-  async function perform(action: () => Promise<unknown>) {
-    setBusy(true);
+  async function perform(
+    id: NonNullable<typeof pending>,
+    action: () => Promise<unknown>,
+  ) {
+    if (busy) return;
+    setPending(id);
     try {
       await action();
     } catch (error) {
       showError(error);
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
   return (
@@ -105,17 +112,22 @@ export default function AccountSettings({
           <div className="workbench-actions">
             <button
               className="setting-action"
+              disabled={busy}
+              aria-busy={pending === "manage"}
               onClick={() =>
-                void perform(() => openUrl("https://www.devyy.dev/account/"))
+                void perform("manage", () =>
+                  openUrl("https://www.devyy.dev/account/"),
+                )
               }
             >
               Manage account <ExternalLink size={13} />
             </button>
             <button
               className="setting-action"
+              aria-busy={pending === "sign-out"}
               disabled={busy}
               onClick={() =>
-                void perform(async () => {
+                void perform("sign-out", async () => {
                   await invoke("account_disconnect");
                   update({ enabled: false });
                   window.dispatchEvent(new Event("devyy-account-changed"));
@@ -223,6 +235,7 @@ export default function AccountSettings({
             <footer className="workbench-actions">
               <button
                 className="setting-action"
+                aria-busy={pending === "upload"}
                 disabled={
                   busy ||
                   !(
@@ -233,7 +246,7 @@ export default function AccountSettings({
                   )
                 }
                 onClick={() =>
-                  void perform(async () => {
+                  void perform("upload", async () => {
                     await pushCloud(settings, extensions, options);
                     update({ enabled: true });
                     toast.success(
@@ -246,6 +259,7 @@ export default function AccountSettings({
               </button>
               <button
                 className="setting-action"
+                aria-busy={pending === "apply"}
                 disabled={
                   busy ||
                   !(
@@ -256,7 +270,7 @@ export default function AccountSettings({
                   )
                 }
                 onClick={() =>
-                  void perform(async () => {
+                  void perform("apply", async () => {
                     const cloud = await accountRequest<Cloud>("/sync");
                     await pullCloud(
                       cloud,

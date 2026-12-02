@@ -76,9 +76,11 @@ const methodLabels: Record<SshAuthMethod, string> = {
 
 export default function RemoteExplorer({
   onOpenFolder,
+  visible,
   activeServerId,
   onDisconnect,
 }: {
+  visible: boolean;
   onOpenFolder: (
     path: string,
     label: string,
@@ -109,6 +111,7 @@ export default function RemoteExplorer({
     fingerprint: string;
   }>();
   const [busy, setBusy] = useState<string>();
+  const connecting = useRef(false);
 
   function refresh() {
     if (!native) return;
@@ -120,6 +123,13 @@ export default function RemoteExplorer({
   useEffect(() => {
     if (!native) return;
     setServers(sshServers());
+    const unsubscribe = subscribeSshServers(() => setServers(sshServers()));
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+  useEffect(() => {
+    if (!native || !visible) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     refresh();
@@ -129,13 +139,11 @@ export default function RemoteExplorer({
         else unlisten = stop;
       })
       .catch(showError);
-    const unsubscribe = subscribeSshServers(() => setServers(sshServers()));
     return () => {
       disposed = true;
       unlisten?.();
-      unsubscribe();
     };
-  }, []);
+  }, [visible]);
 
   function persist(next: SshServer[]) {
     setSshServers(next);
@@ -218,6 +226,8 @@ export default function RemoteExplorer({
       showError("Open the desktop app to connect to SSH.");
       return;
     }
+    if (connecting.current) return;
+    connecting.current = true;
     setBusy(server.id);
     try {
       const options = {
@@ -237,6 +247,9 @@ export default function RemoteExplorer({
           await invoke("ssh_release_workspace", { path });
           return;
         }
+        const saved = sshServers().find((entry) => entry.id === server.id);
+        if (saved && saved.remotePath !== server.remotePath)
+          updateSshServer(server.id, { remotePath: server.remotePath });
         toast.success(`Opened ${server.label}`);
       } else {
         const tunnel = tunnelFor(server);
@@ -288,6 +301,7 @@ export default function RemoteExplorer({
         showError(cause);
       }
     } finally {
+      connecting.current = false;
       setBusy(undefined);
     }
   }
@@ -303,8 +317,6 @@ export default function RemoteExplorer({
         const server = sshServers().find((entry) => entry.id === serverId);
         if (!server) return false;
         const target = remotePath ? { ...server, remotePath } : server;
-        if (remotePath && remotePath !== server.remotePath)
-          updateSshServer(serverId, { remotePath });
         await connectRef.current(target, "open");
         return true;
       }),

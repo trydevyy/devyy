@@ -8,6 +8,9 @@
 - Redesigned the SSH connection, port forwarding, and settings import flows.
 - Terminal panels keep their theme background while resizing. On Windows, the workbench fills the webview client area, and **View → Toggle Full Screen** (F11) enters full screen.
 - Removed the Devyy system tray and menu bar status icon.
+- Open recent SSH projects directly from history. Devyy prompts for credentials when authentication fails.
+- SSH directory scans pipeline multiple requests, and connection setup reuses its SSH agent lookup.
+- File actions and more settings buttons show a dimmed progress animation while work is pending.
 
 ### AI assistant
 

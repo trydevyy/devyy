@@ -285,12 +285,8 @@ async fn authenticate(
         .flatten();
 
     // An SSH agent already holds unlocked keys, so no passphrase is needed.
-    if agent_identity_count().await.unwrap_or(0) > 0 {
-        if let Ok(accepted) = authenticate_with_agent(session, options).await {
-            if accepted {
-                return Ok(true);
-            }
-        }
+    if let Ok(true) = authenticate_with_agent(session, options, hash).await {
+        return Ok(true);
     }
 
     let paths = if let Some(path) = options.identity_file.clone() {
@@ -337,6 +333,7 @@ async fn authenticate(
 async fn authenticate_with_agent(
     session: &mut client::Handle<HostCheck>,
     options: &Credentials,
+    hash: Option<HashAlg>,
 ) -> Result<bool> {
     use russh::keys::agent::client::AgentClient;
     let mut agent = match AgentClient::connect_env().await {
@@ -347,11 +344,6 @@ async fn authenticate_with_agent(
         Ok(identities) => identities,
         Err(_) => return Ok(false),
     };
-    let hash = session
-        .best_supported_rsa_hash()
-        .await
-        .map_err(message)?
-        .flatten();
     for identity in identities {
         let key = match &identity {
             russh::keys::agent::AgentIdentity::PublicKey { key, .. } => key.clone(),
@@ -375,6 +367,7 @@ async fn authenticate_with_agent(
 async fn authenticate_with_agent(
     _session: &mut client::Handle<HostCheck>,
     _options: &Credentials,
+    _hash: Option<HashAlg>,
 ) -> Result<bool> {
     Ok(false)
 }
@@ -518,22 +511,41 @@ impl SshWorkspace {
     }
 
     pub async fn entries_at(&self, path: &str, depth: usize, limit: usize) -> Result<Vec<Entry>> {
+        use futures_util::future::join_all;
+        // Pipeline a bounded number of independent directory reads on one SFTP session.
+        const READ_AHEAD: usize = 8;
         let mut queue = std::collections::VecDeque::from([(path.to_owned(), depth)]);
         let mut entries = Vec::new();
-        while let Some((path, depth)) = queue.pop_front() {
-            for row in self.directory(&path).await? {
-                if depth > 1
-                    && row.directory
-                    && !matches!(
-                        row.name.as_str(),
-                        "node_modules" | "target" | ".next" | "dist" | ".venv" | "vendor" | "build"
-                    )
-                {
-                    queue.push_back((row.path.clone(), depth - 1));
-                }
-                entries.push(row);
-                if entries.len() >= limit {
-                    return Ok(entries);
+        while !queue.is_empty() && entries.len() < limit {
+            let count = queue.len().min(READ_AHEAD);
+            // Finish the batch before returning so open directory handles are closed.
+            let reads = join_all(
+                queue
+                    .drain(..count)
+                    .map(|(path, depth)| async move { (self.directory(&path).await, depth) }),
+            )
+            .await;
+            for (rows, depth) in reads {
+                for row in rows? {
+                    if depth > 1
+                        && row.directory
+                        && !matches!(
+                            row.name.as_str(),
+                            "node_modules"
+                                | "target"
+                                | ".next"
+                                | "dist"
+                                | ".venv"
+                                | "vendor"
+                                | "build"
+                        )
+                    {
+                        queue.push_back((row.path.clone(), depth - 1));
+                    }
+                    entries.push(row);
+                    if entries.len() >= limit {
+                        return Ok(entries);
+                    }
                 }
             }
         }
@@ -646,8 +658,7 @@ impl SshWorkspace {
     }
 
     pub async fn rename(&self, path: &str, new_path: &str) -> Result<()> {
-        let from = self.destination(path).await?;
-        let to = self.destination(new_path).await?;
+        let (from, to) = tokio::try_join!(self.destination(path), self.destination(new_path))?;
         if self.files.symlink_metadata(&to).await.is_ok() {
             return Err("A file already exists at that path.".into());
         }

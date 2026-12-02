@@ -54,6 +54,7 @@ export default function InputDialog({ dialog, onClose }: InputDialogProps) {
         className="input-modal compact-dialog"
         role="dialog"
         aria-modal="true"
+        data-escape-scope={busy ? "active" : undefined}
         aria-labelledby="input-dialog-title"
         onMouseDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
