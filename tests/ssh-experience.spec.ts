@@ -15,7 +15,7 @@
 
 import { expect, test } from "@playwright/test";
 
-test("the SSH sign-in dialog explains how Devyy will sign in", async ({
+test("the SSH sign-in dialog shows only the selected credentials", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -85,22 +85,21 @@ test("the SSH sign-in dialog explains how Devyy will sign in", async ({
 
   const dialog = page.getByRole("dialog", { name: "Sign in to SSH" });
   await expect(dialog).toBeVisible();
-  // The dialog explains the situation instead of asking for a password the
-  // user does not need.
-  await expect(dialog).toContainText(
-    "Devyy will sign in with your private key",
-  );
   await expect(
     dialog.getByRole("radio", { name: "Private key" }),
   ).toBeChecked();
   await expect(
-    dialog.getByRole("radio", { name: "Password" }),
-  ).not.toBeChecked();
-  // No password field is shown while the key is enough.
+    dialog.getByRole("button", { name: "Choose key" }),
+  ).toBeVisible();
   await expect(dialog.getByLabel("Account password")).toHaveCount(0);
-  // Choosing the password asks for one.
-  await dialog.getByRole("radio", { name: "Password" }).click();
+  await dialog.getByRole("radio", { name: "Password" }).check();
   await expect(dialog.getByLabel("Account password")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Choose key" })).toHaveCount(
+    0,
+  );
+  await expect(dialog.getByLabel("Key passphrase")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "Private key" }).check();
+  await expect(dialog.getByLabel("Account password")).toHaveCount(0);
 });
 
 test("the SSH server dialog offers the discovered sign-in methods", async ({

@@ -136,10 +136,6 @@ pub fn run() {
                     let _ = app.deep_link().register_all();
                 }
             }
-            #[cfg(any(windows, target_os = "macos"))]
-            if let Err(error) = menus::install_tray(app.handle()) {
-                eprintln!("Could not open the system tray: {error}");
-            }
             if let Ok(cwd) = std::env::current_dir() {
                 associations::enqueue(
                     app.handle(),

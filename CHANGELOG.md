@@ -7,6 +7,7 @@
 - SSH setup distinguishes key authentication from password authentication and explains when a key passphrase is needed. Set a remote folder as the project root from Explorer and reopen SSH projects from recent folders.
 - Redesigned the SSH connection, port forwarding, and settings import flows.
 - Terminal panels keep their theme background while resizing. On Windows, the workbench fills the webview client area, and **View → Toggle Full Screen** (F11) enters full screen.
+- Removed the Devyy system tray and menu bar status icon.
 
 ### AI assistant
 

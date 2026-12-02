@@ -25,17 +25,13 @@ import Empty from "./Empty";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Check,
   FolderOpen,
   KeyRound,
-  Lock,
   Plus,
   Radio,
   RefreshCw,
   Search,
   Server,
-  ShieldCheck,
-  UserRound,
   X,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -76,13 +72,6 @@ const methodLabels: Record<SshAuthMethod, string> = {
   encryptedKey: "Private key with passphrase",
   agent: "SSH agent",
   password: "Password",
-};
-
-const methodIcons: Record<SshAuthMethod, typeof KeyRound> = {
-  key: KeyRound,
-  encryptedKey: Lock,
-  agent: ShieldCheck,
-  password: UserRound,
 };
 
 export default function RemoteExplorer({
@@ -163,7 +152,11 @@ export default function RemoteExplorer({
   }
 
   /** Asks the desktop app how it can sign in, so the dialog can explain it. */
-  async function detectAuth(server?: SshServer, identity = keyPath) {
+  async function detectAuth(
+    server?: SshServer,
+    identity = keyPath,
+    preferKey = false,
+  ) {
     const request = ++authRequest.current;
     setDetectingAuth(false);
     if (!native) {
@@ -191,7 +184,13 @@ export default function RemoteExplorer({
       });
       if (request !== authRequest.current) return;
       // A method the user picked by hand is kept.
-      if (!methodPicked.current) setMethod(options.preferred);
+      setMethod((current) => {
+        if (preferKey && options.identityFile)
+          return options.keyEncrypted ? "encryptedKey" : "key";
+        return methodPicked.current && options.available.includes(current)
+          ? current
+          : options.preferred;
+      });
       setAuthOptions(options);
       if (!server && options.identityFile) setKeyPath(options.identityFile);
     } catch {
@@ -395,10 +394,16 @@ export default function RemoteExplorer({
       .includes(query.trim().toLowerCase()),
   );
   const signingIn = !!editor?.action;
-  const showPasswordField =
-    signingIn && !detectingAuth && method === "password";
-  const showPassphraseField =
-    signingIn && !detectingAuth && method === "encryptedKey";
+  const methods =
+    authOptions?.available ?? (["key", "encryptedKey", "password"] as const);
+  const signInMethods = methods.some(
+    (option) => option === "key" || option === "encryptedKey",
+  )
+    ? methods
+    : [...methods, "key" as const];
+  const usingKey = method === "key" || method === "encryptedKey";
+  const displayKeyPath =
+    keyPath || (signingIn ? authOptions?.identityFile : "") || "";
   return (
     <section className="ssh-explorer" aria-label="SSH servers">
       {!!servers.length && (
@@ -520,7 +525,7 @@ export default function RemoteExplorer({
             ? `${editor.server?.user}@${editor.server?.host}`
             : "Connect to a server over SSH. Devyy remembers the target and the folder it opens."
         }
-        icon={<Server size={17} />}
+        icon={editor?.action ? undefined : <Server size={17} />}
         toastHost="ssh-form"
         busy={!!busy}
         submitDisabled={signingIn && detectingAuth}
@@ -531,89 +536,51 @@ export default function RemoteExplorer({
         {editor && (
           <>
             {editor.action ? (
-              <>
-                {detectingAuth && (
-                  <p className="ssh-auth-note" role="status">
-                    Checking available sign-in options…
-                  </p>
-                )}
-                {!detectingAuth && authOptions && (
-                  <div className="ssh-auth-summary">
-                    <span className="devyy-dialog-section-label">
-                      How should Devyy sign in?
-                    </span>
-                    <div className="ssh-auth-choices" role="radiogroup">
-                      {authOptions.available.map((option) => {
-                        const Icon = methodIcons[option];
-                        const active = method === option;
-                        return (
-                          <button
-                            key={option}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={active ? "active" : ""}
-                            onClick={() => {
-                              methodPicked.current = true;
-                              setMethod(option);
-                            }}
-                          >
-                            <Icon size={13} />
-                            <span>{methodLabels[option]}</span>
-                            {active && <Check size={12} />}
-                          </button>
-                        );
-                      })}
+              detectingAuth ? (
+                <p className="ssh-auth-note" role="status">
+                  Checking sign-in methods…
+                </p>
+              ) : (
+                <>
+                  <fieldset className="ssh-auth-methods">
+                    <legend>Authentication</legend>
+                    {signInMethods.map((option) => (
+                      <label key={option}>
+                        <input
+                          type="radio"
+                          name="sshAuthMethod"
+                          value={option}
+                          checked={method === option}
+                          onChange={() => {
+                            methodPicked.current = true;
+                            setMethod(option);
+                          }}
+                        />
+                        {methodLabels[option]}
+                      </label>
+                    ))}
+                  </fieldset>
+                  {(method === "password" || method === "encryptedKey") && (
+                    <div className="devyy-modal-fields ssh-credential-field">
+                      <label key={method}>
+                        {method === "password"
+                          ? "Account password"
+                          : "Key passphrase"}
+                        <input
+                          type="password"
+                          name={
+                            method === "password" ? "password" : "passphrase"
+                          }
+                          autoComplete={
+                            method === "password" ? "current-password" : "off"
+                          }
+                          required
+                        />
+                      </label>
                     </div>
-                    <p className="ssh-auth-note">{authOptions.summary}</p>
-                  </div>
-                )}
-                <div className="devyy-modal-fields">
-                  {showPasswordField && (
-                    <label>
-                      Account password
-                      <input
-                        autoFocus
-                        type="password"
-                        name="password"
-                        autoComplete="off"
-                      />
-                    </label>
                   )}
-                  {showPassphraseField && (
-                    <label>
-                      Key passphrase
-                      <input
-                        autoFocus
-                        type="password"
-                        name="passphrase"
-                        autoComplete="off"
-                      />
-                    </label>
-                  )}
-                  {!detectingAuth && !authOptions && (
-                    <>
-                      <label>
-                        Account password
-                        <input
-                          autoFocus
-                          type="password"
-                          name="password"
-                          autoComplete="off"
-                        />
-                      </label>
-                      <label>
-                        Key passphrase
-                        <input
-                          type="password"
-                          name="passphrase"
-                          autoComplete="off"
-                        />
-                      </label>
-                    </>
-                  )}
-                </div>
-              </>
+                </>
+              )
             ) : (
               <>
                 <h3 className="service-form-section">Server details</h3>
@@ -673,41 +640,44 @@ export default function RemoteExplorer({
                 )}
               </>
             )}
-            <div className="ssh-key-setting">
-              <strong>Private key</strong>
-              <span title={keyPath}>
-                {keyPath ? keyPath.replace(/.*[/\\]/, "") : "Default SSH keys"}
-              </span>
-              <button
-                type="button"
-                className="setting-action"
-                onClick={() =>
-                  void open({
-                    title: "Choose a private SSH key",
-                    multiple: false,
-                  }).then((path) => {
-                    if (typeof path === "string") {
-                      setKeyPath(path);
-                      void detectAuth(editor.server, path);
-                    }
-                  }, showError)
-                }
-              >
-                Choose key
-              </button>
-              {keyPath && (
+            {(!signingIn || (!detectingAuth && usingKey)) && (
+              <div className="ssh-key-setting">
+                <strong>Key file</strong>
+                <span title={displayKeyPath}>
+                  {displayKeyPath.replace(/.*[/\\]/, "") || "Default SSH keys"}
+                </span>
                 <button
                   type="button"
                   className="setting-action"
-                  onClick={() => {
-                    setKeyPath("");
-                    void detectAuth(editor.server, "");
-                  }}
+                  onClick={() =>
+                    void open({
+                      title: "Choose a private SSH key",
+                      multiple: false,
+                    }).then((path) => {
+                      if (typeof path === "string") {
+                        setKeyPath(path);
+                        methodPicked.current = false;
+                        void detectAuth(editor.server, path, true);
+                      }
+                    }, showError)
+                  }
                 >
-                  Clear
+                  Choose key
                 </button>
-              )}
-            </div>
+                {keyPath && (
+                  <button
+                    type="button"
+                    className="setting-action"
+                    onClick={() => {
+                      setKeyPath("");
+                      void detectAuth(editor.server, "");
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
             {!editor.action && (
               <details className="workbench-exclusions">
                 <DisclosureSummary>Tunnel ports</DisclosureSummary>
