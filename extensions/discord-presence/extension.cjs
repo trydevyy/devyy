@@ -18,7 +18,8 @@ const { DiscordClient } = require("./discord.cjs");
 const { KNOWN_EXTENSIONS, KNOWN_LANGUAGES } = require("./file-icons.json");
 const assets =
   "https://raw.githubusercontent.com/iCrawl/discord-vscode/6d5fb18969e1dba1e64f86d7fb758896aed1f1b3/assets/icons/";
-const icon = (key) => ({ large_image: `${assets}${key}.png` });
+const logo =
+  "https://cdn.discordapp.com/app-icons/1577590917735387216/bb2c79f4f9879a9b52467097ae085108.png?size=256";
 const languageIcons = new Map(
   KNOWN_LANGUAGES.map(({ language, image }) => [language, image]),
 );
@@ -29,8 +30,7 @@ const fileIcons = Object.entries(KNOWN_EXTENSIONS).map(([pattern, value]) => {
     value.image ?? value,
   ];
 });
-let activeFile;
-let startedAt;
+const startedAt = Date.now();
 function assetFor(filename, language) {
   const entry =
     filename &&
@@ -68,16 +68,15 @@ function workspaceName() {
     return `${folders.length} folders`;
   }
   const name = vscode.workspace.name;
-  return typeof name === "string" && name.trim()
-    ? name.trim()
-    : "No folder open";
+  return typeof name === "string" && name.trim() ? name.trim() : "";
 }
 
 function fileName() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) return "";
   const document = editor.document;
-  if (!document || document.uri.scheme !== "file") return "";
+  if (!document || !["file", "vscode-remote"].includes(document.uri.scheme))
+    return "";
   const name = document.fileName.split(/[\\/]/).pop();
   return name || "";
 }
@@ -93,24 +92,34 @@ function buildActivity() {
   const config = configuration();
   const file = config.get("showFileName", true) ? fileName() : "";
   const language = languageName();
-  const details = [file, language && file ? language : ""]
-    .filter(Boolean)
-    .join(" · ");
-  const state = config.get("showWorkspaceName", true) ? workspaceName() : "";
-  const document = vscode.window.activeTextEditor?.document;
-  const fileIdentity = document?.uri.toString() ?? "";
-  if (activeFile !== fileIdentity) {
-    activeFile = fileIdentity;
-    startedAt = Math.floor(Date.now() / 1000);
-  }
+  const workspace = workspaceName();
+  const remote = Boolean(vscode.env.remoteName);
+  const title = editorName();
   const activity = {
-    details: (details || "Working").slice(0, 128),
-    state: state?.slice(0, 128) || undefined,
-    assets: {
-      ...icon(assetFor(file, language)),
-      large_text: language || editorName(),
-    },
-    timestamps: config.get("showElapsedTime", false)
+    details: (file
+      ? `Editing ${file}`
+      : workspace
+        ? "In the workspace"
+        : "On the welcome screen"
+    ).slice(0, 128),
+    state:
+      config.get("showWorkspaceName", true) && workspace
+        ? `${remote ? "Remote workspace" : "Workspace"}: ${workspace}`.slice(
+            0,
+            128,
+          )
+        : remote
+          ? "Connected remotely"
+          : undefined,
+    assets: file
+      ? {
+          large_image: `${assets}${assetFor(file, language)}.png`,
+          large_text: language || title,
+          small_image: logo,
+          small_text: title,
+        }
+      : { large_image: logo, large_text: title },
+    timestamps: config.get("showElapsedTime", true)
       ? { start: startedAt }
       : undefined,
   };
@@ -137,14 +146,16 @@ function scheduleUpdate() {
 function setStatus(message, kind) {
   status?.dispose?.();
   status = vscode.window.createStatusBarItem(
-    vscode.StatusBarAlignment.Left,
+    vscode.StatusBarAlignment?.Left ?? 1,
     100,
   );
   status.text = message;
   status.tooltip = "Discord Presence";
-  status.show();
   if (kind === "error")
-    status.backgroundColor = new vscode.ThemeColor("errorForeground");
+    status.backgroundColor = new vscode.ThemeColor(
+      "statusBarItem.errorBackground",
+    );
+  status.show();
 }
 
 function connect() {
@@ -155,22 +166,22 @@ function connect() {
   client?.destroy();
   client = new DiscordClient({
     clientId,
-    onActivity: () => {
-      setStatus("$(broadcast) Discord Presence");
-      update();
-    },
+    onActivity: update,
+    onUnavailable: () =>
+      setStatus("$(broadcast) Discord: waiting for the desktop app"),
+    onPublished: () => setStatus("$(broadcast) Discord Presence active"),
     onError: (error) => {
       const message = String(error?.message || error);
       if (/invalid client id|400[0-9]/i.test(message))
         setStatus("$(broadcast) Discord: invalid application ID", "error");
-      else setStatus("$(broadcast) Discord: waiting for the app");
+      else setStatus(`$(broadcast) Discord: ${message.slice(0, 100)}`, "error");
     },
     onClose: () => {
       if (enabled) setStatus("$(broadcast) Discord: reconnecting…");
     },
   });
   client.connect();
-  setStatus("$(broadcast) Discord Presence");
+  setStatus("$(broadcast) Discord: connecting…");
 }
 function toggle() {
   enabled = !enabled;
@@ -208,6 +219,7 @@ function activate(context) {
 
 function deactivate() {
   clearTimeout(timer);
+  client?.clearActivity();
   client?.destroy();
   client = undefined;
   status?.dispose();

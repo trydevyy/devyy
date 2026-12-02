@@ -755,6 +755,15 @@ impl SshWorkspace {
             .map_err(message)
     }
 
+    pub(crate) fn project_name(&self) -> &str {
+        self.folder
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Remote project")
+    }
+
     pub fn relative_to(&self, path: &Path) -> String {
         let registry = WORKSPACES.lock().unwrap_or_else(|error| error.into_inner());
         registry

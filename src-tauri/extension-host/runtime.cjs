@@ -644,7 +644,7 @@ module.exports = function installRuntime(api, host) {
           ? [
               {
                 uri: Uri.file(root),
-                name: path.basename(root),
+                name: host.workspaceName() || path.basename(root),
                 index: 0,
               },
             ]

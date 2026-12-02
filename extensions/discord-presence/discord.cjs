@@ -21,6 +21,7 @@
  * installs cleanly everywhere.
  */
 
+const { randomUUID } = require("node:crypto");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -62,7 +63,9 @@ class DiscordClient {
   constructor(options = {}) {
     this.clientId = options.clientId;
     this.onActivity = options.onActivity || (() => {});
+    this.onPublished = options.onPublished || (() => {});
     this.onClose = options.onClose || (() => {});
+    this.onUnavailable = options.onUnavailable || (() => {});
     this.onError = options.onError || (() => {});
     this.socket = null;
     this.buffer = Buffer.alloc(0);
@@ -81,7 +84,9 @@ class DiscordClient {
   }
 
   tryNext(candidates, index) {
-    if (index >= candidates.length || this.closed) {
+    if (this.closed) return;
+    if (index >= candidates.length) {
+      this.onUnavailable();
       this.scheduleRetry();
       return;
     }
@@ -92,6 +97,9 @@ class DiscordClient {
     socket.on("connect", () => {
       opened = true;
       this.buffer = Buffer.alloc(0);
+      socket.setTimeout(5000, () => {
+        if (!this.connected) socket.destroy();
+      });
       this.handshake();
     });
     socket.on("error", (error) => {
@@ -187,12 +195,15 @@ class DiscordClient {
     }
     if (value.evt === "READY") {
       this.connected = true;
+      this.socket?.setTimeout?.(0);
       this.attempts = 0;
       this.startPing();
       if (this.activity) this.setActivity(this.activity);
       this.onActivity();
       return;
     }
+    if (value.cmd === "SET_ACTIVITY" && value.evt !== "ERROR" && value.data)
+      this.onPublished();
     if (value.evt === "ERROR") {
       const message =
         value.data?.message ||
@@ -217,7 +228,7 @@ class DiscordClient {
         pid: process.pid,
         activity,
       },
-      nonce: String(Date.now()),
+      nonce: randomUUID(),
     };
     return this.send(OPCODE.FRAME, payload);
   }
@@ -227,8 +238,8 @@ class DiscordClient {
     if (!this.connected) return false;
     return this.send(OPCODE.FRAME, {
       cmd: "SET_ACTIVITY",
-      args: { pid: process.pid },
-      nonce: String(Date.now()),
+      args: { pid: process.pid, activity: null },
+      nonce: randomUUID(),
     });
   }
 

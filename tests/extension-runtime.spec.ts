@@ -183,9 +183,8 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/?playground=1");
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
-  await page.getByRole("tab", { name: "Extensions", exact: true }).click();
   await page
-    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .getByRole("tab", { name: "Browse Extensions", exact: true })
     .click();
   const settings = page.getByRole("dialog", {
     name: "Preferences",

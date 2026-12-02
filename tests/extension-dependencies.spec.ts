@@ -122,9 +122,8 @@ test("bundle installation waits for dependencies, shows their progress, and repa
   });
   await page.goto("/?playground=1");
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
-  await page.getByRole("tab", { name: "Extensions", exact: true }).click();
   await page
-    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .getByRole("tab", { name: "Browse Extensions", exact: true })
     .click();
   const row = page
     .locator(".extension-row")

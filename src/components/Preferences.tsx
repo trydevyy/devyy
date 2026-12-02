@@ -55,6 +55,7 @@ import EditorPreview from "./EditorPreview";
 import About from "./About";
 import Credits from "./Credits";
 import ExtensionManager from "./ExtensionManager";
+import ExtensionIcon from "./ExtensionIcon";
 import ExtensionSettings, {
   matchingExtensionSettings,
 } from "./ExtensionSettings";
@@ -92,7 +93,7 @@ function SettingsPage(props: HTMLMotionProps<"div">) {
   );
 }
 
-const navigationGroups = [
+const settingsGroups = [
   {
     label: "Workspace",
     ids: ["appearance", "themes", "layout", "accessibility"],
@@ -100,7 +101,11 @@ const navigationGroups = [
   { label: "Editing", ids: ["editor", "files", "keyboard", "terminal"] },
   {
     label: "Tools",
-    ids: ["extensions", "ai", "ai-chat", "languages", "git"],
+    ids: ["ai", "ai-chat", "languages", "git"],
+  },
+  {
+    label: "Extensions",
+    ids: ["extensions"],
   },
   {
     label: "Devyy",
@@ -110,7 +115,6 @@ const navigationGroups = [
   label,
   entries: ids.map((id) => categories.find((entry) => entry.id === id)!),
 }));
-const navigationOrder = navigationGroups.flatMap(({ entries }) => entries);
 
 export default function Preferences({
   settings,
@@ -144,7 +148,37 @@ export default function Preferences({
     opacity: { duration: instant ? 0 : 0.18, ease: "easeOut" },
   } as const;
   const [query, setQuery] = useState(initialQuery);
-  const [extensionManagerOpen, setExtensionManagerOpen] = useState(false);
+  const [extensionId, setExtensionId] = useState<string>();
+  const selectedExtension =
+    category === "extensions"
+      ? installed.find((ext) => ext.id === extensionId)
+      : undefined;
+  const navigationGroups = settingsGroups.map((group) => ({
+    ...group,
+    entries: group.entries.flatMap((entry) => {
+      const base = {
+        ...entry,
+        tabId: entry.id as string,
+        extension: undefined as (typeof installed)[number] | undefined,
+      };
+      if (entry.id !== "extensions") return [base];
+      return [
+        { ...base, label: "Browse Extensions" },
+        ...[...installed]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((extension) => ({
+            ...base,
+            tabId: `extension-${extension.id}`,
+            label: extension.name,
+            extension,
+          })),
+      ];
+    }),
+  }));
+  const navigationOrder = navigationGroups.flatMap(({ entries }) => entries);
+  const selectedTab = selectedExtension
+    ? `extension-${selectedExtension.id}`
+    : category;
   useEffect(() => {
     if (present) setQuery(initialQuery);
   }, [initialQuery, present]);
@@ -209,7 +243,8 @@ export default function Preferences({
         : -1;
     setNavigation({ category, direction });
   }
-  function choose(id: SettingsCategory) {
+  function choose(id: SettingsCategory, extension?: string) {
+    setExtensionId(extension);
     onCategoryChange(id);
     setQuery("");
     setRecording(null);
@@ -436,14 +471,17 @@ export default function Preferences({
                 const i = navigationOrder.indexOf(c);
                 return (
                   <button
-                    key={c.id}
-                    id={`settings-tab-${c.id}`}
+                    key={c.tabId}
+                    id={`settings-tab-${c.tabId}`}
                     role="tab"
-                    aria-selected={!searching && category === c.id}
+                    aria-label={c.label}
+                    aria-selected={!searching && selectedTab === c.tabId}
                     aria-controls="settings-panel"
-                    tabIndex={category === c.id ? 0 : -1}
-                    className={!searching && category === c.id ? "active" : ""}
-                    onClick={() => choose(c.id)}
+                    tabIndex={selectedTab === c.tabId ? 0 : -1}
+                    className={
+                      !searching && selectedTab === c.tabId ? "active" : ""
+                    }
+                    onClick={() => choose(c.id, c.extension?.id)}
                     onKeyDown={(e) => {
                       const n =
                         e.key === "ArrowDown"
@@ -458,14 +496,27 @@ export default function Preferences({
                                 : -1;
                       if (n < 0) return;
                       e.preventDefault();
-                      choose(navigationOrder[n].id);
+                      choose(
+                        navigationOrder[n].id,
+                        navigationOrder[n].extension?.id,
+                      );
                       document
-                        .getElementById(`settings-tab-${navigationOrder[n].id}`)
+                        .getElementById(
+                          `settings-tab-${navigationOrder[n].tabId}`,
+                        )
                         ?.focus();
                     }}
                   >
-                    <c.icon size={16} />
-                    {c.label}
+                    {c.extension ? (
+                      <ExtensionIcon
+                        id={c.extension.id}
+                        path={c.extension.icon}
+                        size={16}
+                      />
+                    ) : (
+                      <c.icon size={16} />
+                    )}
+                    <span>{c.label}</span>
                   </button>
                 );
               })}
@@ -481,7 +532,7 @@ export default function Preferences({
         id="settings-panel"
         role={searching ? "region" : "tabpanel"}
         aria-labelledby={
-          searching ? "settings-results-title" : `settings-tab-${category}`
+          searching ? "settings-results-title" : `settings-tab-${selectedTab}`
         }
       >
         {searching && (
@@ -533,7 +584,7 @@ export default function Preferences({
                   },
                 }),
               }}
-              key={searching ? "search" : category}
+              key={searching ? "search" : selectedTab}
               exit="leave"
               transition={transition}
             >
@@ -543,25 +594,13 @@ export default function Preferences({
               {searching && extensionMatches > 0 && (
                 <ExtensionSettings query={query} />
               )}
-              {!searching && category === "extensions" && (
-                <>
-                  <ExtensionSettings />
-                  <details
-                    className="extension-settings-group"
-                    open={extensionManagerOpen}
-                  >
-                    <summary
-                      onClick={(event) => {
-                        event.preventDefault();
-                        setExtensionManagerOpen((open) => !open);
-                      }}
-                    >
-                      Manage extensions and browse Open VSX
-                    </summary>
-                    {extensionManagerOpen && <ExtensionManager />}
-                  </details>
-                </>
-              )}
+              {!searching &&
+                category === "extensions" &&
+                (selectedExtension ? (
+                  <ExtensionSettings extensionId={selectedExtension.id} />
+                ) : (
+                  <ExtensionManager />
+                ))}
               {!searching && category === "languages" && (
                 <StoreBrowser configured={<LanguageServers />} />
               )}

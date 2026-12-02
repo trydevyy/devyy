@@ -464,7 +464,8 @@ pub async fn extension_host_request(
             if !*initialized {
                 let enabled: Vec<_> = crate::extensions::for_app(&app)?.into_iter().filter(|e| e.enabled).collect();
                 let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-                client.request("initialize", json!({"workspaceRoot":client.root,"storageRoot":data.join("extension-state"),"extensions":enabled,"deferWorkspaceActivation":true,"webviewOrigin":if cfg!(any(windows, target_os = "android")){"http://devyy-extension.localhost"}else{"devyy-extension://localhost"}}))?;
+                let remote = client.root.as_deref().and_then(|path| crate::ssh::workspace(std::path::Path::new(path)));
+                client.request("initialize", json!({"workspaceRoot":client.root,"remoteName":remote.as_ref().map(|_| "ssh-remote"),"workspaceName":remote.as_ref().map(|ssh| ssh.project_name()),"storageRoot":data.join("extension-state"),"extensions":enabled,"deferWorkspaceActivation":true,"webviewOrigin":if cfg!(any(windows, target_os = "android")){"http://devyy-extension.localhost"}else{"devyy-extension://localhost"}}))?;
                 *initialized = true;
             }
         }

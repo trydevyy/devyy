@@ -366,21 +366,19 @@ test("settings catalogs keep their card layouts while responses are pending", as
   await page.keyboard.press(`${mod}+Shift+x`);
   const settings = page.getByRole("dialog", { name: "Preferences" });
   for (const [tab, status, count] of [
-    ["Extensions", "Loading extensions", 9],
+    ["Browse Extensions", "Loading extensions", 9],
     ["Themes", "Loading themes", 9],
     ["Language servers", "Loading language servers", 12],
   ] as const) {
     await settings.getByRole("tab", { name: tab, exact: true }).click();
-    if (tab === "Extensions")
-      await settings
-        .getByText("Manage extensions and browse Open VSX", { exact: true })
-        .click();
     const skeleton = settings.getByRole("status", { name: status });
     await expect(skeleton).toBeVisible();
     await expect(skeleton.locator(".skeleton-card")).toHaveCount(count);
     await expect(skeleton.locator(".skeleton-card-action")).toHaveCount(count);
   }
-  await settings.getByRole("tab", { name: "Extensions", exact: true }).click();
+  await settings
+    .getByRole("tab", { name: "Browse Extensions", exact: true })
+    .click();
   await page.evaluate(() => Reflect.get(window, "releaseCatalogs")());
   await expect(
     settings.getByRole("status", { name: "Loading extensions" }),
@@ -392,7 +390,9 @@ test("settings catalogs keep their card layouts while responses are pending", as
     Reflect.get(window, "extensionSearchCalls"),
   );
   await settings.getByRole("tab", { name: "Themes", exact: true }).click();
-  await settings.getByRole("tab", { name: "Extensions", exact: true }).click();
+  await settings
+    .getByRole("tab", { name: "Browse Extensions", exact: true })
+    .click();
   await expect(
     settings.getByText("Fixture language", { exact: true }),
   ).toBeVisible();
@@ -413,9 +413,6 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
     name: "Preferences",
     exact: true,
   });
-  await settings
-    .getByText("Manage extensions and browse Open VSX", { exact: true })
-    .click();
   await expect(settings).toContainText("Fixture language");
   await settings.getByRole("button", { name: "Install", exact: true }).click();
   await expect(
@@ -453,9 +450,8 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
     { label: "Fixture Dark" },
   );
   await expect(page.locator("html")).toHaveCSS("--syntax-keyword", "#ff3355");
-  await settings.getByRole("tab", { name: "Extensions", exact: true }).click();
   await settings
-    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .getByRole("tab", { name: "Browse Extensions", exact: true })
     .click();
   await settings.getByRole("tab", { name: "Installed 1", exact: true }).click();
   await settings.getByRole("button", { name: "Disable", exact: true }).click();

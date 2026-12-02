@@ -237,6 +237,7 @@ const configurationChanged = new EventEmitter();
 const documentOpened = new EventEmitter(),
   documentChanged = new EventEmitter(),
   documentClosed = new EventEmitter();
+let workspaceName;
 let workspaceRoot,
   storageRoot,
   counter = 0;
@@ -1319,6 +1320,7 @@ const runtime = require("./runtime.cjs")(api, {
   providers,
   extensions,
   root: () => workspaceRoot,
+  workspaceName: () => workspaceName,
   storage: () => storageRoot || "",
   activateEvent,
   makeWebview,
@@ -1492,6 +1494,8 @@ const methods = {
   },
   async initialize(params) {
     workspaceRoot = params.workspaceRoot || undefined;
+    workspaceName = params.workspaceName || undefined;
+    api.env.remoteName = params.remoteName || undefined;
     webviewOrigin = params.webviewOrigin || webviewOrigin;
     storageRoot = params.storageRoot;
     try {

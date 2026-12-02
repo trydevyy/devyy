@@ -21,14 +21,16 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import readline from "node:readline";
+import { createServer } from "node:net";
 const hostPath = path.resolve("src-tauri/extension-host/host.cjs");
-async function fixture(t, workbench) {
+async function fixture(t, workbench, isolatedDiscord = false) {
   const root = await mkdtemp(path.join(tmpdir(), "devyy-host-"));
   const child = spawn(process.execPath, [hostPath], {
     stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32",
     env: {
       ...process.env,
+      ...(isolatedDiscord ? { XDG_RUNTIME_DIR: root } : {}),
       CODEX_HOME: path.join(root, "codex"),
       CLAUDE_CONFIG_DIR: path.join(root, "claude"),
     },
@@ -2555,3 +2557,101 @@ test(
     assert.equal(updates[4].sprite, undefined);
   },
 );
+
+for (const location of ["welcome", "local", "remote"]) {
+  const remote = location === "remote";
+  const editing = location !== "welcome";
+  test(
+    `Discord Presence publishes the ${location} activity from the Devyy host`,
+    { skip: process.platform === "win32", timeout: 8000 },
+    async (t) => {
+      const fixtureHost = await fixture(t, undefined, true);
+      const activities = [];
+      const sockets = new Set();
+      const server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+        let buffer = Buffer.alloc(0);
+        const reply = (value) => {
+          const body = Buffer.from(JSON.stringify(value));
+          const header = Buffer.alloc(8);
+          header.writeUInt32LE(1);
+          header.writeUInt32LE(body.length, 4);
+          socket.write(Buffer.concat([header, body]));
+        };
+        socket.on("data", (chunk) => {
+          buffer = Buffer.concat([buffer, chunk]);
+          while (buffer.length >= 8) {
+            const size = buffer.readUInt32LE(4);
+            if (buffer.length < size + 8) return;
+            const opcode = buffer.readUInt32LE(0);
+            const bytes = buffer.subarray(8, size + 8);
+            buffer = buffer.subarray(size + 8);
+            if (opcode === 0) reply({ evt: "READY" });
+            if (opcode === 1) {
+              const { cmd, args, nonce } = JSON.parse(bytes.toString());
+              if (cmd !== "SET_ACTIVITY") continue;
+              activities.push(args.activity);
+              reply({ cmd, nonce, data: args.activity });
+            }
+          }
+        });
+      });
+      t.after(() => {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+      });
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(path.join(fixtureHost.root, "discord-ipc-0"), resolve);
+      });
+      const statuses = await fixtureHost.request("initialize", {
+        workspaceRoot: editing ? fixtureHost.root : undefined,
+        workspaceName: remote ? "example-project" : undefined,
+        remoteName: remote ? "ssh-remote" : undefined,
+        storageRoot: path.join(fixtureHost.root, "state"),
+        extensions: [
+          {
+            id: "devyy.discord-presence",
+            installPath: path.resolve("extensions/discord-presence"),
+          },
+        ],
+      });
+      assert.equal(statuses[0].status, "active", statuses[0].error);
+      if (editing) {
+        const uri = pathToFileURL(
+          path.join(fixtureHost.root, "README.md"),
+        ).href;
+        await fixtureHost.request("editorState", {
+          documents: [
+            { uri, languageId: "markdown", version: 1, text: "# Project" },
+          ],
+          activeUri: uri,
+        });
+      }
+      const expected = editing ? "Editing README.md" : "On the welcome screen";
+      for (
+        let i = 0;
+        i < 80 &&
+        !activities.some((activity) => activity?.details === expected);
+        i++
+      )
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      const activity = activities.find((value) => value?.details === expected);
+      assert.ok(activity, JSON.stringify(activities));
+      assert.ok(activity.timestamps.start > 1e12);
+      if (editing) {
+        assert.equal(
+          activity.state,
+          remote
+            ? "Remote workspace: example-project"
+            : `Workspace: ${path.basename(fixtureHost.root)}`,
+        );
+        assert.match(activity.assets.large_image, /markdown\.png$/);
+        assert.match(activity.assets.small_image, /cdn\.discordapp\.com/);
+      } else {
+        assert.match(activity.assets.large_image, /cdn\.discordapp\.com/);
+      }
+    },
+  );
+}

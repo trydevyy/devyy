@@ -13458,7 +13458,7 @@ input[type="checkbox"]:disabled {
   background: var(--paper);
 }
 
-.extension-settings-group > summary {
+.extension-settings-group > .extension-settings-heading {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -13467,18 +13467,19 @@ input[type="checkbox"]:disabled {
   list-style: none;
 }
 
-.extension-settings-group > summary::-webkit-details-marker {
+.extension-settings-group
+  > .extension-settings-heading::-webkit-details-marker {
   display: none;
 }
 
-.extension-settings-group > summary > span {
+.extension-settings-group > .extension-settings-heading > span {
   display: grid;
   gap: 1px;
   min-width: 0;
   flex: 1;
 }
 
-.extension-settings-group > summary strong {
+.extension-settings-group > .extension-settings-heading strong {
   font-size: calc(12.5px * var(--ui-text-scale, 1));
   font-weight: 600;
   overflow: hidden;
@@ -13486,7 +13487,7 @@ input[type="checkbox"]:disabled {
   white-space: nowrap;
 }
 
-.extension-settings-group > summary small {
+.extension-settings-group > .extension-settings-heading small {
   color: var(--muted);
   font-size: calc(10.5px * var(--ui-text-scale, 1));
   overflow: hidden;
@@ -13500,7 +13501,7 @@ input[type="checkbox"]:disabled {
   transition: transform 140ms ease;
 }
 
-.extension-settings-group[open] .extension-settings-chevron {
+.extension-settings-heading[aria-expanded="true"] .extension-settings-chevron {
   transform: rotate(90deg);
 }
 
@@ -19043,4 +19044,25 @@ dialog.devyy-modal::backdrop,
 }
 .ai-message-user > p {
   line-height: 1.55;
+}
+
+.extension-settings-heading {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.extension-settings-heading:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.extension-settings-heading:disabled .extension-settings-chevron {
+  display: none;
+}
+.settings-tabs [role="tab"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

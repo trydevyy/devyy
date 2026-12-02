@@ -97,11 +97,20 @@ export function matchingExtensionSettings(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export default function ExtensionSettings({ query = "" }: { query?: string }) {
+export default function ExtensionSettings({
+  query = "",
+  extensionId,
+}: {
+  query?: string;
+  extensionId?: string;
+}) {
   const extensions = useExtensions();
   const visible = useMemo(
-    () => matchingExtensionSettings(extensions, query),
-    [extensions, query],
+    () =>
+      matchingExtensionSettings(extensions, query).filter(
+        (extension) => !extensionId || extension.id === extensionId,
+      ),
+    [extensions, query, extensionId],
   );
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [open, setOpen] = useState<string>();
@@ -139,14 +148,14 @@ export default function ExtensionSettings({ query = "" }: { query?: string }) {
     <section className="extension-settings" aria-label="Extension settings">
       {visible.map((extension) => {
         const sections = extensionSections(extension);
-        const expanded = open === extension.id;
+        const expanded = Boolean(extensionId) || open === extension.id;
         return (
-          <details
-            className="extension-settings-group"
-            key={extension.id}
-            open={expanded}
-          >
-            <summary
+          <div className="extension-settings-group" key={extension.id}>
+            <button
+              type="button"
+              className="extension-settings-heading"
+              aria-expanded={expanded}
+              disabled={Boolean(extensionId)}
               onClick={(event) => {
                 event.preventDefault();
                 setOpen(expanded ? undefined : extension.id);
@@ -158,8 +167,8 @@ export default function ExtensionSettings({ query = "" }: { query?: string }) {
                 <small>{extension.id}</small>
               </span>
               <ChevronRight size={13} className="extension-settings-chevron" />
-            </summary>
-            {!sections.length && (
+            </button>
+            {expanded && !sections.length && (
               <p className="settings-note">This extension has no settings.</p>
             )}
             {expanded &&
@@ -193,7 +202,7 @@ export default function ExtensionSettings({ query = "" }: { query?: string }) {
                   ))}
                 </div>
               ))}
-          </details>
+          </div>
         );
       })}
     </section>

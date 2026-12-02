@@ -93,18 +93,26 @@ test("installed extension settings appear in the Devyy settings menu", async ({
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Preferences" });
   await expect(settings).toBeVisible();
-  await settings.getByRole("tab", { name: "Extensions", exact: true }).click();
+  const extensions = settings.getByRole("group", {
+    name: "Extensions",
+    exact: true,
+  });
   await expect(
-    settings.getByRole("region", { name: "Extension settings" }),
+    extensions.getByRole("tab", { name: "Browse Extensions" }),
   ).toBeVisible();
-  await settings.getByText("Plain fixture", { exact: true }).click();
+  await extensions
+    .getByRole("tab", { name: "Plain fixture", exact: true })
+    .click();
   await expect(
-    settings.getByText("This extension has no settings."),
+    settings.getByRole("tabpanel", { name: "Plain fixture" }),
+  ).toContainText("This extension has no settings.");
+  await page.keyboard.press("ArrowUp");
+  await expect(
+    extensions.getByRole("tab", { name: "Fixture theme", exact: true }),
+  ).toBeFocused();
+  await expect(
+    settings.getByRole("tabpanel", { name: "Fixture theme" }),
   ).toBeVisible();
-  await settings.getByText("Fixture theme", { exact: true }).click();
-  await expect(
-    settings.getByText("This extension has no settings."),
-  ).toBeHidden();
   // The current value is read from the extension host.
   await expect(
     settings.getByRole("switch", { name: "Show Banner" }),

@@ -10,7 +10,8 @@ Windsurf) as well as in Devyy, because it only uses the shared extension API.
 - The file you are editing and its language.
 - The folder or workspace you have open.
 - An optional custom status line.
-- Optionally, how long you have been working on the current file.
+- Elapsed time since the extension started, with an option to hide it.
+- A welcome-screen status when no project is open, or a remote workspace label when connected over SSH.
 
 ## Setup
 
@@ -31,7 +32,7 @@ The Discord desktop app must be running for the presence to appear.
 | ----------------------------------- | ------------------------------------------------- |
 | `discordPresence.enable`            | Show your current file and project.               |
 | `discordPresence.showFileName`      | Include the name of the file you are editing.     |
-| `discordPresence.showElapsedTime`   | Show how long you have been working on it.        |
+| `discordPresence.showElapsedTime`   | Show elapsed time since the extension started.    |
 | `discordPresence.showWorkspaceName` | Include the name of the open folder.              |
 | `discordPresence.clientId`          | Your own Discord application ID.                  |
 | `discordPresence.status`            | Optional status line shown next to your activity. |

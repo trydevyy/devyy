@@ -2,7 +2,7 @@
   "name": "discord-presence",
   "displayName": "Discord Presence",
   "description": "Shows what you are working on in your Discord status. Works in Visual Studio Code, VSCodium, Cursor, Windsurf, and Devyy.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "devyy",
   "license": "GPL-3.0-or-later",
   "engines": {
@@ -18,6 +18,9 @@
     "status"
   ],
   "main": "./extension.cjs",
+  "extensionKind": [
+    "ui"
+  ],
   "activationEvents": [
     "onStartupFinished"
   ],
@@ -54,7 +57,7 @@
         },
         "discordPresence.showElapsedTime": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Show how long you have been working on the current file."
         },
         "discordPresence.showWorkspaceName": {
