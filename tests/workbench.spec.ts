@@ -940,6 +940,18 @@ test("developer panel uses one background for all tabs and bundled themes", asyn
     await expect(
       panel.locator(".xterm .xterm-scrollable-element").first(),
     ).toHaveCSS("background-color", color);
+    for (const height of [803, 917, 826]) {
+      await page.setViewportSize({ width: 1200, height });
+      const resize = panel.getByRole("separator", {
+        name: "Resize developer panel",
+      });
+      const previousSize = await resize.getAttribute("aria-valuenow");
+      await resize.press("ArrowUp");
+      await expect(resize).not.toHaveAttribute("aria-valuenow", previousSize!);
+      const viewport = panel.locator(".xterm-viewport").first();
+      await expect(viewport).toHaveCSS("background-color", color);
+      await expect(viewport).toHaveCSS("overflow-x", "hidden");
+    }
     for (const name of ["problems", "output", "ports"]) {
       await page.locator(`#panel-tab-${name}`).click();
       const view = page.locator(`#panel-${name}`);

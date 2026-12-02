@@ -4038,6 +4038,19 @@ export default function App() {
       showPanel(true);
       setMaximizedPanel((v) => !v);
     },
+    fullscreen: () => {
+      if (!native) {
+        const transition = document.fullscreenElement
+          ? document.exitFullscreen()
+          : document.documentElement.requestFullscreen?.();
+        void transition?.catch(notify);
+        return;
+      }
+      const current = getCurrentWindow();
+      void current.isFullscreen()
+        .then((fullscreen) => current.setFullscreen(!fullscreen))
+        .catch(notify);
+    },
     "reset-layout": resetLayout,
     run: () => void run(),
     undo: () => {
@@ -5317,6 +5330,7 @@ export default function App() {
                   menuCommand("ai"),
                   menuCommand("split"),
                   menuCommand("focus"),
+                  menuCommand("fullscreen"),
                   menuCommand("reset-layout"),
                 ],
               },

@@ -1691,6 +1691,12 @@ a {
   height: 100%;
 }
 
+/* The fitted rows can leave a partial row exposed during a resize. */
+.xterm-host .xterm-viewport {
+  background-color: var(--terminal);
+  overflow: hidden;
+}
+
 .restart-terminal {
   position: absolute;
   top: 12px;
@@ -12493,6 +12499,11 @@ input[type="checkbox"]:disabled {
 /* Interface scaling keeps editor font sizes independent of interface text. */
 .devyy {
   height: calc(100dvh / var(--preview-ui-scale, 1));
+}
+
+/* Fill the WebView2 client area after maximize and DPI changes. */
+:root[data-runtime="native"][data-platform="windows"] .devyy {
+  height: 100%;
 }
 
 .editor-source,

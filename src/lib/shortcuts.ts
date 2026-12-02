@@ -55,6 +55,7 @@ export const commandInfo = [
   ["close-terminal", "Close terminal", "Terminal", ""],
   ["clear-terminal", "Clear terminal", "Terminal", ""],
   ["rename-terminal", "Rename terminal", "Terminal", ""],
+  ["fullscreen", "Toggle full screen", "Window", "F11"],
   ["maximize-panel", "Maximize / restore panel", "Layout", "Mod+Shift+J"],
   ["reset-layout", "Reset panel sizes", "Layout", ""],
   ["run", "Run project", "Run", "Ctrl+F5"],

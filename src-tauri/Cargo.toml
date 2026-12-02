@@ -1,6 +1,6 @@
 [package]
 name = "devyy"
-version = "0.3.6"
+version = "0.4.0"
 description = "Devyy, a modern developer editor and IDE"
 authors = ["Devyy contributors"]
 homepage = "https://www.devyy.dev"

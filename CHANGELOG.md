@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.4.0
+
+### Workspace and remote development
+
+- SSH setup distinguishes key authentication from password authentication and explains when a key passphrase is needed. Set a remote folder as the project root from Explorer and reopen SSH projects from recent folders.
+- Redesigned the SSH connection, port forwarding, and settings import flows.
+- Terminal panels keep their theme background while resizing. On Windows, the workbench fills the webview client area, and **View → Toggle Full Screen** (F11) enters full screen.
+
+### AI assistant
+
+- Chat has a redesigned composer and an activity timeline with expandable live command output. Multi-file changes are grouped for review.
+- Agent Mode supports shell commands when workspace permissions allow them. The agent can compact long conversations and recover from some provider failures and output limits.
+- Provider control tags are filtered from visible chat, and streaming responses use the progressive reveal again.
+
+### Extensions and the Devyy Store
+
+- Installed extensions appear with their icons in Settings. Each extension gets its own settings page with readable labels, and settings changes reach the extension host.
+- The Devyy Discord Presence extension supports Devyy and VS Code, with activity for local projects, remote projects, and the welcome screen.
+- The Devyy Store supports publishing extensions, themes, and language servers through the Creator dashboard. Review a listing preview before submitting. VSIX icons appear automatically, and the editor prioritizes Devyy Store listings.
+- Store staff can inspect submissions and resolve reports. Admins can update published listing details, track database storage, and suspend Store contributions or Devyy sign-in with an audit history.
+
 ## v0.3.6
 
 - Redesigned the in-app update overlay UI and improved `DevyyLogo` component props.

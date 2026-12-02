@@ -1,6 +1,6 @@
 [package]
 name = "devyy-installer"
-version = "0.3.6"
+version = "0.4.0"
 edition = "2021"
 authors = ["Devyy contributors"]
 description = "Install or uninstall Devyy"
