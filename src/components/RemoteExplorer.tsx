@@ -284,6 +284,15 @@ export default function RemoteExplorer({
           auth,
           fingerprint: error.slice("SSH_HOST_KEY:".length),
         });
+      } else if (error.startsWith("SSH_FOLDER:") && action === "open") {
+        void confirm({
+          title: "SSH project folder unavailable",
+          description: error.slice("SSH_FOLDER:".length),
+          confirmLabel: "Open home folder",
+        }).then((accepted) => {
+          if (accepted)
+            void connect({ ...server, remotePath: "~" }, action, auth);
+        });
       } else if (error.startsWith("SSH_AUTH:")) {
         setTrust(undefined);
         const detail = error.slice("SSH_AUTH:".length);

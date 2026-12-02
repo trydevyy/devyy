@@ -4,7 +4,10 @@ use russh::{
     keys::{self, HashAlg, PrivateKeyWithHashAlg},
     ChannelMsg,
 };
-use russh_sftp::{client::SftpSession, protocol::OpenFlags};
+use russh_sftp::{
+    client::{error::Error as SftpError, SftpSession},
+    protocol::{OpenFlags, StatusCode},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -437,16 +440,28 @@ pub async fn ssh_open_workspace(
         .map_err(message)?;
     files.set_timeout(15);
     let path = remote_path.trim();
-    let path = match path {
-        "" | "~" => ".",
-        other => other.strip_prefix("~/").unwrap_or(other),
+    let path = path.strip_prefix("~/").unwrap_or(path);
+    let path = if matches!(path, "" | "~") { "." } else { path };
+    let folder_error = |error| match error {
+        SftpError::Status(status)
+            if status.status_code == StatusCode::NoSuchFile && path != "." =>
+        {
+            format!("SSH_FOLDER:The SSH server could not find the project folder {path}.")
+        }
+        error => format!("Could not open the SSH project folder {path}: {error}"),
     };
-    let folder = files
-        .canonicalize(path)
+    let folder = files.canonicalize(path).await.map_err(folder_error)?;
+    if !files
+        .metadata(&folder)
         .await
-        .map_err(|error| format!("Could not open that remote folder: {error}"))?;
-    if !files.metadata(&folder).await.map_err(message)?.is_dir() {
-        return Err("Choose a folder on the SSH server.".into());
+        .map_err(folder_error)?
+        .is_dir()
+    {
+        return Err(if path == "." {
+            "The SSH home directory is unavailable.".into()
+        } else {
+            format!("SSH_FOLDER:The SSH project path {path} is not a folder.")
+        });
     }
     let key = std::env::temp_dir()
         .join("devyy-ssh")

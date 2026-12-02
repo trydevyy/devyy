@@ -202,14 +202,17 @@ test("the folder history keeps remote workspaces next to local folders", async (
           args: { remotePath?: string; options?: { password?: string } },
         ) => {
           if (command === "ssh_open_workspace") {
-            if (args.remotePath !== "/srv/app")
+            const attempt = ++attempts;
+            if (args.remotePath !== (attempt < 3 ? "/srv/app" : ""))
               throw Error("Incorrect history path");
-            if (++attempts === 1) {
+            if (attempt === 1) {
               await new Promise((resolve) => setTimeout(resolve, 600));
               throw "SSH_AUTH:Password required";
             }
             if (args.options?.password !== "test-password")
               throw "SSH_AUTH:Incorrect password";
+            if (attempt === 2)
+              throw "SSH_FOLDER:The SSH server could not find the project folder /srv/app.";
             return "/__devyy_ssh__/build";
           }
           if (command === "ssh_auth_options")
@@ -248,6 +251,11 @@ test("the folder history keeps remote workspaces next to local folders", async (
   await expect(signIn).toBeVisible();
   await signIn.getByLabel("Account password").fill("test-password");
   await signIn.getByRole("button", { name: "Connect", exact: true }).click();
+  const missingFolder = page.getByRole("alertdialog", {
+    name: "SSH project folder unavailable",
+  });
+  await expect(missingFolder).toContainText("/srv/app");
+  await missingFolder.getByRole("button", { name: "Open home folder" }).click();
   await expect(
     page.getByRole("button", { name: "Choose workspace" }),
   ).toContainText("Build server");

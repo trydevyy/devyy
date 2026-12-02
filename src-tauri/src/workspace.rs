@@ -331,7 +331,7 @@ pub async fn open_workspace(
 ) -> Result<WorkspaceInfo, String> {
     let requested = PathBuf::from(&path);
     if let Some(ssh) = crate::ssh::workspace(&requested) {
-        let info = ssh.info(&requested, 2, 2048).await?;
+        let info = ssh.info(&requested, 1, 2048).await?;
         set_root(&state, requested)?;
         return Ok(info);
     }

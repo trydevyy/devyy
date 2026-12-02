@@ -11,6 +11,12 @@
 - Open recent SSH projects directly from history. Devyy prompts for credentials when authentication fails.
 - SSH directory scans pipeline multiple requests, and connection setup reuses its SSH agent lookup.
 - File actions and more settings buttons show a dimmed progress animation while work is pending.
+- SSH opens the project root first and offers to open the server home folder if the configured project folder is missing.
+
+### Accounts
+
+- Devyy Auth supports sign-in through a configured external OpenID Connect provider.
+- After approving the editor, return to your account from the authorization page.
 
 ### AI assistant
 
