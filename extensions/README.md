@@ -24,11 +24,3 @@ node scripts/package-extensions.mjs
 
 The packages are written to `release-assets/extensions` as `.vsix` files. They
 can be published to Open VSX or installed directly.
-
-## Publish to Open VSX
-
-```sh
-npx ovsx publish release-assets/extensions/devyy.discord-presence-1.0.1.vsix
-```
-
-Publishing needs an Open VSX account and a personal access token.

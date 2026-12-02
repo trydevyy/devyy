@@ -13,19 +13,6 @@ Windsurf) as well as in Devyy, because it only uses the shared extension API.
 - Elapsed time since the extension started, with an option to hide it.
 - A welcome-screen status when no project is open, or a remote workspace label when connected over SSH.
 
-## Setup
-
-Discord talks to extensions over a local socket, and each extension needs a
-Discord application ID to identify itself. The bundled ID works out of the box.
-
-To use your own application:
-
-1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Open **Rich Presence** for the application.
-3. Copy the application ID into the `discordPresence.clientId` setting.
-
-The Discord desktop app must be running for the presence to appear.
-
 ## Settings
 
 | Setting                             | Description                                       |
@@ -34,7 +21,6 @@ The Discord desktop app must be running for the presence to appear.
 | `discordPresence.showFileName`      | Include the name of the file you are editing.     |
 | `discordPresence.showElapsedTime`   | Show elapsed time since the extension started.    |
 | `discordPresence.showWorkspaceName` | Include the name of the open folder.              |
-| `discordPresence.clientId`          | Your own Discord application ID.                  |
 | `discordPresence.status`            | Optional status line shown next to your activity. |
 
 ## Commands

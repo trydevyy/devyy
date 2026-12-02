@@ -105,19 +105,19 @@ function buildActivity() {
     state:
       config.get("showWorkspaceName", true) && workspace
         ? `${remote ? "Remote workspace" : "Workspace"}: ${workspace}`.slice(
-            0,
-            128,
-          )
+          0,
+          128,
+        )
         : remote
           ? "Connected remotely"
           : undefined,
     assets: file
       ? {
-          large_image: `${assets}${assetFor(file, language)}.png`,
-          large_text: language || title,
-          small_image: logo,
-          small_text: title,
-        }
+        large_image: `${assets}${assetFor(file, language)}.png`,
+        large_text: language || title,
+        small_image: logo,
+        small_text: title,
+      }
       : { large_image: logo, large_text: title },
     timestamps: config.get("showElapsedTime", true)
       ? { start: startedAt }
@@ -159,10 +159,7 @@ function setStatus(message, kind) {
 }
 
 function connect() {
-  const configured = configuration().get("clientId", "").trim();
-  const clientId = /^\d{17,20}$/.test(configured)
-    ? configured
-    : "1577590917735387216";
+  const clientId = "1577590917735387216";
   client?.destroy();
   client = new DiscordClient({
     clientId,
