@@ -30,13 +30,18 @@ export default function ExtensionIcon({
   size?: number;
   monochrome?: boolean;
 }) {
+  const embedded = path?.match(
+    /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,/,
+  )
+    ? path
+    : undefined;
   const [source, setSource] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let disposed = false;
     setFailed(false);
     setSource(undefined);
-    if (path && native && !path.startsWith("$(")) {
+    if (path && !embedded && native && !path.startsWith("$(")) {
       const key = `${id}:${path}`;
       if (!cache.has(key))
         cache.set(
@@ -56,8 +61,8 @@ export default function ExtensionIcon({
     return () => {
       disposed = true;
     };
-  }, [id, path, fallback]);
-  const src = source ?? fallback;
+  }, [id, path, embedded, fallback]);
+  const src = embedded ?? source ?? fallback;
   if (!src || failed) {
     return <Blocks size={size} strokeWidth={1.65} aria-hidden="true" />;
   }

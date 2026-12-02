@@ -74,7 +74,12 @@ async function listenForProgress() {
       throw error;
     }));
 }
-async function installBundle(id: string, localPath?: string, repair = false) {
+async function installBundle(
+  id: string,
+  localPath?: string,
+  repair = false,
+  source?: string,
+) {
   if (active)
     throw new Error("Wait for the current extension installation to finish.");
   active = {
@@ -99,7 +104,9 @@ async function installBundle(id: string, localPath?: string, repair = false) {
       existing ??
       (await invoke<InstalledExtension>(
         localPath ? "install_vsix" : "install_extension",
-        localPath ? { path: localPath } : { id, requestId: active.requestId },
+        localPath
+          ? { path: localPath }
+          : { id, requestId: active.requestId, source },
       ));
     changed = true;
     if (!root?.id)
@@ -135,8 +142,8 @@ async function installBundle(id: string, localPath?: string, repair = false) {
     publish();
   }
 }
-export function installExtension(id: string) {
-  return installBundle(id);
+export function installExtension(id: string, source?: string) {
+  return installBundle(id, undefined, false, source);
 }
 export function installLocalExtension(path: string) {
   return installBundle("local-vsix", path);

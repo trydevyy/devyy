@@ -88,7 +88,7 @@ test("desktop panels use compact controls and report operations in toasts", asyn
     page.viewportSize()!.width / 2,
     0,
   );
-  await chooseOption(port.getByRole("combobox", { name: "Access" }), "public");
+  await port.getByRole("radio", { name: /^Public/ }).check();
   await expect(
     port.getByText("Anyone with the address can open this service."),
   ).toBeVisible();

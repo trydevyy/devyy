@@ -440,6 +440,7 @@ export default function PortsPanel({
       )}
       <AddDialog
         open={showAdd}
+        layout="port"
         title="Forward a port"
         description="Share a local HTTP or HTTPS service through a Devyy address."
         icon={<Radio size={18} />}
@@ -450,6 +451,7 @@ export default function PortsPanel({
         submitLabel="Forward port"
       >
         <>
+          <h3 className="service-form-section">Local service</h3>
           <div className="devyy-modal-fields">
             <label>
               Local port
@@ -489,25 +491,38 @@ export default function PortsPanel({
                 <option value="https">HTTPS</option>
               </Select>
             </label>
-            <label>
-              Access
-              <Select
-                aria-label="Access"
-                value={newVisibility}
-                onChange={(event) =>
-                  setNewVisibility(event.target.value as "private" | "public")
-                }
-              >
-                <option value="private">Private</option>
-                <option value="public">Public</option>
-              </Select>
-            </label>
           </div>
-          <p className="devyy-dialog-hint">
-            {newVisibility === "private"
-              ? "Only your Devyy account can open this address."
-              : "Anyone with the address can open this service."}
-          </p>
+          <fieldset className="port-visibility-options">
+            <legend>Who can open the address?</legend>
+            <label>
+              <input
+                type="radio"
+                name="visibility"
+                value="private"
+                checked={newVisibility === "private"}
+                onChange={() => setNewVisibility("private")}
+              />
+              <Lock size={16} />
+              <span>
+                <strong>Private</strong>
+                <small>Only your Devyy account can open this address.</small>
+              </span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="visibility"
+                value="public"
+                checked={newVisibility === "public"}
+                onChange={() => setNewVisibility("public")}
+              />
+              <Globe size={16} />
+              <span>
+                <strong>Public</strong>
+                <small>Anyone with the address can open this service.</small>
+              </span>
+            </label>
+          </fieldset>
         </>
       </AddDialog>
     </section>

@@ -75,6 +75,8 @@ export interface InstalledExtension {
   };
 }
 export interface RegistryExtension {
+  official?: boolean;
+  source?: string;
   namespace: string;
   name: string;
   displayName?: string;

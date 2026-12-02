@@ -32,12 +32,14 @@ import { DialogToastHost } from "./ErrorToast";
  */
 export default function AddDialog({
   open,
+  layout,
   title,
   description,
   icon,
   toastHost,
   formId = "devyy-add-dialog-form",
   busy,
+  submitDisabled,
   onClose,
   onSubmit,
   submitLabel,
@@ -46,12 +48,14 @@ export default function AddDialog({
   extraActions,
 }: {
   open: boolean;
+  layout?: "server" | "connection" | "port";
   title: string;
   description?: ReactNode;
   icon?: ReactNode;
   toastHost?: string;
   formId?: string;
   busy?: boolean;
+  submitDisabled?: boolean;
   onClose: () => void;
   onSubmit: (form: HTMLFormElement) => void;
   submitLabel: string;
@@ -63,7 +67,7 @@ export default function AddDialog({
     <AnimatePresence>
       {open && (
         <NativeModal
-          className="devyy-modal-form devyy-add-dialog"
+          className={`devyy-modal-form devyy-add-dialog ${layout ? `service-dialog service-dialog-${layout}` : ""}`}
           aria-labelledby="devyy-add-dialog-title"
           onCancel={(event) => {
             event.preventDefault();
@@ -74,7 +78,7 @@ export default function AddDialog({
             id={formId}
             onSubmit={(event) => {
               event.preventDefault();
-              if (!busy) onSubmit(event.currentTarget);
+              if (!busy && !submitDisabled) onSubmit(event.currentTarget);
             }}
           >
             <ModalHeader
@@ -99,7 +103,7 @@ export default function AddDialog({
               <button
                 type="submit"
                 className="button primary"
-                disabled={busy}
+                disabled={busy || submitDisabled}
                 aria-busy={busy}
               >
                 {submitLabel}

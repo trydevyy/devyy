@@ -110,6 +110,8 @@ export default function RemoteExplorer({
   const [method, setMethod] = useState<SshAuthMethod>("key");
   // Tracks whether the user chose the sign-in method by hand.
   const methodPicked = useRef(false);
+  const authRequest = useRef(0);
+  const [detectingAuth, setDetectingAuth] = useState(false);
   const [authOptions, setAuthOptions] = useState<SshAuthOptions>();
   const [trust, setTrust] = useState<{
     server: SshServer;
@@ -156,11 +158,14 @@ export default function RemoteExplorer({
     setEditor({ server, action });
     setMethod("key");
     methodPicked.current = false;
-    void detectAuth(server);
+    setAuthOptions(undefined);
+    void detectAuth(server, server?.identityFile ?? "");
   }
 
   /** Asks the desktop app how it can sign in, so the dialog can explain it. */
-  async function detectAuth(server?: SshServer) {
+  async function detectAuth(server?: SshServer, identity = keyPath) {
+    const request = ++authRequest.current;
+    setDetectingAuth(false);
     if (!native) {
       setAuthOptions(undefined);
       return;
@@ -176,19 +181,23 @@ export default function RemoteExplorer({
       setAuthOptions(undefined);
       return;
     }
+    setDetectingAuth(true);
     try {
       const options = await invoke<SshAuthOptions>("ssh_auth_options", {
         host,
         user,
         sshPort: Number(field("sshPort")) || server?.sshPort || 22,
-        identityFile: keyPath || server?.identityFile || null,
+        identityFile: identity || null,
       });
+      if (request !== authRequest.current) return;
       // A method the user picked by hand is kept.
       if (!methodPicked.current) setMethod(options.preferred);
       setAuthOptions(options);
       if (!server && options.identityFile) setKeyPath(options.identityFile);
     } catch {
-      setAuthOptions(undefined);
+      if (request === authRequest.current) setAuthOptions(undefined);
+    } finally {
+      if (request === authRequest.current) setDetectingAuth(false);
     }
   }
 
@@ -387,8 +396,9 @@ export default function RemoteExplorer({
   );
   const signingIn = !!editor?.action;
   const showPasswordField =
-    signingIn && (method === "password" || !authOptions);
-  const showPassphraseField = signingIn && method === "encryptedKey";
+    signingIn && !detectingAuth && method === "password";
+  const showPassphraseField =
+    signingIn && !detectingAuth && method === "encryptedKey";
   return (
     <section className="ssh-explorer" aria-label="SSH servers">
       {!!servers.length && (
@@ -497,6 +507,7 @@ export default function RemoteExplorer({
       )}
       <AddDialog
         open={!!editor}
+        layout={editor?.action ? "connection" : "server"}
         title={
           editor?.action
             ? "Sign in to SSH"
@@ -512,6 +523,7 @@ export default function RemoteExplorer({
         icon={<Server size={17} />}
         toastHost="ssh-form"
         busy={!!busy}
+        submitDisabled={signingIn && detectingAuth}
         onClose={() => setEditor(undefined)}
         onSubmit={(form) => submit(form)}
         submitLabel={editor?.action ? "Connect" : "Save server"}
@@ -520,7 +532,12 @@ export default function RemoteExplorer({
           <>
             {editor.action ? (
               <>
-                {authOptions && (
+                {detectingAuth && (
+                  <p className="ssh-auth-note" role="status">
+                    Checking available sign-in options…
+                  </p>
+                )}
+                {!detectingAuth && authOptions && (
                   <div className="ssh-auth-summary">
                     <span className="devyy-dialog-section-label">
                       How should Devyy sign in?
@@ -574,7 +591,7 @@ export default function RemoteExplorer({
                       />
                     </label>
                   )}
-                  {!authOptions && (
+                  {!detectingAuth && !authOptions && (
                     <>
                       <label>
                         Account password
@@ -599,7 +616,8 @@ export default function RemoteExplorer({
               </>
             ) : (
               <>
-                <div className="devyy-modal-fields">
+                <h3 className="service-form-section">Server details</h3>
+                <div className="devyy-modal-fields ssh-server-fields">
                   <label>
                     Host
                     <input
@@ -656,6 +674,7 @@ export default function RemoteExplorer({
               </>
             )}
             <div className="ssh-key-setting">
+              <strong>Private key</strong>
               <span title={keyPath}>
                 {keyPath ? keyPath.replace(/.*[/\\]/, "") : "Default SSH keys"}
               </span>
@@ -669,7 +688,7 @@ export default function RemoteExplorer({
                   }).then((path) => {
                     if (typeof path === "string") {
                       setKeyPath(path);
-                      void detectAuth(editor.server);
+                      void detectAuth(editor.server, path);
                     }
                   }, showError)
                 }
@@ -682,7 +701,7 @@ export default function RemoteExplorer({
                   className="setting-action"
                   onClick={() => {
                     setKeyPath("");
-                    void detectAuth(editor.server);
+                    void detectAuth(editor.server, "");
                   }}
                 >
                   Clear

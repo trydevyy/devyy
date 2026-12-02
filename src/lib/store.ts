@@ -75,6 +75,7 @@ export type StoreLanguage = {
 };
 type StoreLink = {
   kind: "language-server" | "extension" | "theme";
+  source?: "devyy" | "open-vsx";
   id: string;
 };
 
@@ -313,14 +314,17 @@ export function readStoreLink(uri: string): StoreLink | undefined {
     url.host !== "store" ||
     url.username ||
     url.password ||
-    url.search ||
     url.hash
   )
     return;
   const [, kind, id, ...extra] = url.pathname.split("/");
   if (!id || extra.length) return;
-  if (kind === "extension" && /^[\w-]{1,100}\.[\w-]{1,100}$/i.test(id))
-    return { kind, id };
+  if (kind === "extension" && /^[\w-]{1,100}\.[\w-]{1,100}$/i.test(id)) {
+    if (url.search === "?source=devyy") return { kind, id, source: "devyy" };
+    if (!url.search) return { kind, id };
+    return;
+  }
+  if (url.search) return;
   if ((kind === "language-server" || kind === "theme") && allowId(id))
     return { kind, id };
 }
@@ -353,11 +357,13 @@ export async function handleStoreLink(
     await confirm({
       title: `Install ${link.id}?`,
       description:
-        "This extension comes from Open VSX and can run code on your machine.",
+        link.source === "devyy"
+          ? "This extension comes from the Devyy Store and can run code on your machine."
+          : "This extension can run code on your machine.",
       confirmLabel: "Install extension",
     })
   ) {
-    await installExtension(link.id);
+    await installExtension(link.id, link.source);
     toast.success("Extension installed.");
   }
 }

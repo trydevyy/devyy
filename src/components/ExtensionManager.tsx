@@ -100,7 +100,11 @@ export default function ExtensionManager({
   ) {
     if (command !== "install_extension") setBusy({ id, command });
     try {
-      if (command === "install_extension") await installExtension(id);
+      if (command === "install_extension")
+        await installExtension(
+          id,
+          typeof args.source === "string" ? args.source : undefined,
+        );
       else if (command === "repair_dependencies")
         await repairExtensionDependencies(id);
       else if (command === "install_vsix")
@@ -139,7 +143,7 @@ export default function ExtensionManager({
               setOffset(0);
             }}
           >
-            Open VSX
+            Browse
           </button>
           <button
             role="tab"
@@ -178,7 +182,7 @@ export default function ExtensionManager({
           aria-label="Search extensions"
           placeholder={
             tab === "browse"
-              ? "Search Open VSX…"
+              ? "Search extensions…"
               : "Filter installed extensions…"
           }
           value={query}
@@ -253,7 +257,7 @@ export default function ExtensionManager({
             );
             const update = local && local.version !== extension.version;
             return (
-              <article className="extension-row" key={id}>
+              <article className="extension-row" key={id + (extension.source || "")}>
                 <div className="extension-icon">
                   {extension.files?.icon?.startsWith(
                     "https://open-vsx.org/",
@@ -274,6 +278,11 @@ export default function ExtensionManager({
                   <strong>{extension.displayName ?? extension.name}</strong>
                   <span>
                     {extension.namespace} <small>v{extension.version}</small>
+                    {extension.official
+                      ? " · Official Devyy"
+                      : extension.source === "devyy"
+                        ? " · Devyy Store"
+                        : ""}
                   </span>
                   <p
                     className="extension-card-summary"
@@ -283,7 +292,9 @@ export default function ExtensionManager({
                   </p>
                   <small>
                     {extension.downloadCount === undefined
-                      ? "Downloads unavailable"
+                      ? extension.source === "devyy"
+                        ? "Reviewed by Devyy"
+                        : "Downloads unavailable"
                       : `${extension.downloadCount.toLocaleString()} downloads`}
                   </small>
                 </div>
@@ -291,7 +302,12 @@ export default function ExtensionManager({
                   className={`extension-install ${local && !update ? "installed" : ""}`}
                   aria-busy={installId === id.toLowerCase()}
                   disabled={!!busy || (!!local && !update)}
-                  onClick={() => void action(id, "install_extension")}
+                  onClick={() =>
+                    void action(id, "install_extension", {
+                      source:
+                        extension.source === "devyy" ? "devyy" : "open-vsx",
+                    })
+                  }
                 >
                   {local && !update ? (
                     <Check size={13} />

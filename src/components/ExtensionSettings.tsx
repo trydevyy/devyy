@@ -150,24 +150,47 @@ export default function ExtensionSettings({
         const sections = extensionSections(extension);
         const expanded = Boolean(extensionId) || open === extension.id;
         return (
-          <div className="extension-settings-group" key={extension.id}>
-            <button
-              type="button"
-              className="extension-settings-heading"
-              aria-expanded={expanded}
-              disabled={Boolean(extensionId)}
-              onClick={(event) => {
-                event.preventDefault();
-                setOpen(expanded ? undefined : extension.id);
-              }}
-            >
-              <ExtensionIcon id={extension.id} path={extension.icon} />
-              <span>
-                <strong>{extension.name}</strong>
-                <small>{extension.id}</small>
-              </span>
-              <ChevronRight size={13} className="extension-settings-chevron" />
-            </button>
+          <div
+            className={
+              extensionId
+                ? "extension-settings-page"
+                : "extension-settings-group"
+            }
+            key={extension.id}
+          >
+            {extensionId ? (
+              <header className="extension-page-title">
+                <ExtensionIcon
+                  id={extension.id}
+                  path={extension.icon}
+                  size={28}
+                />
+                <div>
+                  <h2>{extension.name}</h2>
+                  <p>{extension.id}</p>
+                </div>
+              </header>
+            ) : (
+              <button
+                type="button"
+                className="extension-settings-heading"
+                aria-expanded={expanded}
+                onClick={(event) => {
+                  event.preventDefault();
+                  setOpen(expanded ? undefined : extension.id);
+                }}
+              >
+                <ExtensionIcon id={extension.id} path={extension.icon} />
+                <span>
+                  <strong>{extension.name}</strong>
+                  <small>{extension.id}</small>
+                </span>
+                <ChevronRight
+                  size={13}
+                  className="extension-settings-chevron"
+                />
+              </button>
+            )}
             {expanded && !sections.length && (
               <p className="settings-note">This extension has no settings.</p>
             )}
@@ -237,102 +260,109 @@ function ExtensionSetting({
   };
   const numeric = property.type === "number" || property.type === "integer";
   return (
-    <div className="setting-row">
+    <div className="setting-row extension-setting-row">
       <span>
         <strong title={name}>{settingLabel(name)}</strong>
         <small>{property.description ?? property.markdownDescription}</small>
       </span>
-      {property.type === "boolean" ? (
-        <button
-          role="switch"
-          aria-checked={!!value}
-          aria-label={settingLabel(name)}
-          className={`switch ${value ? "on" : ""}`}
-          aria-disabled={busy || undefined}
-          onClick={() => {
-            if (!busy) void save(!value);
-          }}
-        >
-          <span />
-        </button>
-      ) : property.enum ? (
-        <Select
-          aria-label={settingLabel(name)}
-          value={JSON.stringify(value) ?? ""}
-          disabled={busy}
-          onChange={(event) => void save(JSON.parse(event.target.value))}
-        >
-          {property.enum.map((option) => (
-            <option key={JSON.stringify(option)} value={JSON.stringify(option)}>
-              {String(option)}
-            </option>
-          ))}
-        </Select>
-      ) : (
-        <form
-          className="setting-inline-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            try {
-              const parsed = numeric
-                ? Number(draft)
-                : property.type === "string"
-                  ? draft
-                  : JSON.parse(draft);
-              if (
-                numeric &&
-                (!draft.trim() ||
-                  !Number.isFinite(parsed) ||
-                  (property.type === "integer" && !Number.isInteger(parsed)) ||
-                  (property.minimum !== undefined &&
-                    parsed < property.minimum) ||
-                  (property.maximum !== undefined && parsed > property.maximum))
-              )
-                throw Error("Enter a number within the setting's limits.");
-              void save(parsed);
-            } catch (error) {
-              showError(error);
-            }
-          }}
-        >
-          {property.type === "string" || numeric ? (
-            <input
-              className="text-input"
-              type={numeric ? "number" : "text"}
-              min={property.minimum}
-              max={property.maximum}
-              step={property.type === "number" ? "any" : undefined}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              aria-label={settingLabel(name)}
-            />
-          ) : (
-            <textarea
-              className="text-input mono"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              aria-label={settingLabel(name)}
-            />
-          )}
+      <div className="extension-setting-control">
+        {property.type === "boolean" ? (
           <button
-            className="setting-action"
-            disabled={busy || draft === serialize(value)}
-            type="submit"
+            role="switch"
+            aria-checked={!!value}
+            aria-label={settingLabel(name)}
+            className={`switch ${value ? "on" : ""}`}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) void save(!value);
+            }}
           >
-            Save
+            <span />
           </button>
-        </form>
-      )}
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={`Reset ${settingLabel(name)}`}
-        title={`Reset ${settingLabel(name)}`}
-        disabled={busy}
-        onClick={() => void save(undefined, true)}
-      >
-        <RotateCcw size={13} />
-      </button>
+        ) : property.enum ? (
+          <Select
+            aria-label={settingLabel(name)}
+            value={JSON.stringify(value) ?? ""}
+            disabled={busy}
+            onChange={(event) => void save(JSON.parse(event.target.value))}
+          >
+            {property.enum.map((option) => (
+              <option
+                key={JSON.stringify(option)}
+                value={JSON.stringify(option)}
+              >
+                {String(option)}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <form
+            className="setting-inline-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              try {
+                const parsed = numeric
+                  ? Number(draft)
+                  : property.type === "string"
+                    ? draft
+                    : JSON.parse(draft);
+                if (
+                  numeric &&
+                  (!draft.trim() ||
+                    !Number.isFinite(parsed) ||
+                    (property.type === "integer" &&
+                      !Number.isInteger(parsed)) ||
+                    (property.minimum !== undefined &&
+                      parsed < property.minimum) ||
+                    (property.maximum !== undefined &&
+                      parsed > property.maximum))
+                )
+                  throw Error("Enter a number within the setting's limits.");
+                void save(parsed);
+              } catch (error) {
+                showError(error);
+              }
+            }}
+          >
+            {property.type === "string" || numeric ? (
+              <input
+                className="text-input"
+                type={numeric ? "number" : "text"}
+                min={property.minimum}
+                max={property.maximum}
+                step={property.type === "number" ? "any" : undefined}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                aria-label={settingLabel(name)}
+              />
+            ) : (
+              <textarea
+                className="text-input mono"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                aria-label={settingLabel(name)}
+              />
+            )}
+            <button
+              className="setting-action"
+              disabled={busy || draft === serialize(value)}
+              type="submit"
+            >
+              Save
+            </button>
+          </form>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={`Reset ${settingLabel(name)}`}
+          title={`Reset ${settingLabel(name)}`}
+          disabled={busy}
+          onClick={() => void save(undefined, true)}
+        >
+          <RotateCcw size={13} />
+        </button>
+      </div>
     </div>
   );
 }

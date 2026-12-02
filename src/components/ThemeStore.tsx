@@ -107,6 +107,9 @@ export default function ThemeStore({
     { enabled: native && tab === "browse", delay: search ? 180 : 0 },
   );
   const remote = data ?? [];
+  const catalogThemes = remote.filter(
+    (entry) => !defaultStoreThemes.some((theme) => theme.id === entry.id),
+  );
   const defaults = filterThemes(defaultStoreThemes, search);
   const downloaded = filterThemes(installed, search);
   const themes =
@@ -119,11 +122,9 @@ export default function ThemeStore({
           })),
         ]
       : [
+          ...catalogThemes.filter((entry) => entry.creator?.official),
           ...(offset === 0 ? defaults : []),
-          ...remote.filter(
-            (entry) =>
-              !defaultStoreThemes.some((theme) => theme.id === entry.id),
-          ),
+          ...catalogThemes.filter((entry) => !entry.creator?.official),
         ];
   const pending = tab === "browse" ? loading : loadingInstalled;
   const selected =

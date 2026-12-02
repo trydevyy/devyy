@@ -30,6 +30,7 @@ test("installed extension settings appear in the Devyy settings menu", async ({
         publisher: "fixture",
         version: "1.0.0",
         description: "A fixture extension.",
+        icon: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
         enabled: true,
         hasRuntime: false,
         contributes: {
@@ -110,6 +111,9 @@ test("installed extension settings appear in the Devyy settings menu", async ({
   await expect(
     extensions.getByRole("tab", { name: "Fixture theme", exact: true }),
   ).toBeFocused();
+  await expect(
+    extensions.getByRole("tab", { name: "Fixture theme" }).locator("img"),
+  ).toHaveJSProperty("naturalWidth", 1);
   await expect(
     settings.getByRole("tabpanel", { name: "Fixture theme" }),
   ).toBeVisible();

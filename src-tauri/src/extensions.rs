@@ -519,31 +519,63 @@ async fn registry_search(
 pub async fn search_extensions(query: String, offset: Option<u32>) -> Result<Value, String> {
     let query: String = query.chars().take(100).collect();
     let offset = offset.unwrap_or(0).min(10000);
-    let direct = registry_search(
-        client()?,
-        &format!("{API}/-/search"),
+    let store = registry_search(
+        crate::account::client()?,
+        &format!("{}/api/store/extensions", crate::store::catalog_origin()),
         &query,
         offset,
-        "Open VSX",
+        "Devyy Store",
     )
     .await;
-    match direct {
+    match store {
         Ok(value) => Ok(value),
-        Err(registry_error) => registry_search(
-            crate::account::client()?,
-            &format!("{}/api/store/extensions", crate::store::catalog_origin()),
+        Err(store_error) => registry_search(
+            client()?,
+            &format!("{API}/-/search"),
             &query,
             offset,
-            "Devyy Store",
+            "Open VSX",
         )
         .await
-        .map_err(|store_error| format!("{registry_error}. Devyy Store fallback: {store_error}")),
+        .map_err(|registry_error| format!("{store_error}. Open VSX fallback: {registry_error}")),
     }
 }
 #[tauri::command]
 pub async fn extension_details(id: String) -> Result<Value, String> {
+    registry_extension_details(&id, None).await
+}
+
+async fn registry_extension_details(id: &str, source: Option<&str>) -> Result<Value, String> {
     let (publisher, name) = id_parts(&id)?;
     let client = client()?;
+    if !matches!(source, None | Some("devyy" | "open-vsx")) {
+        return Err("Unknown extension source".into());
+    }
+    if source != Some("open-vsx") {
+        let native_url = format!(
+            "{}/api/store/extensions/{id}",
+            crate::store::catalog_origin()
+        );
+        if let Ok(response) = crate::account::client()?
+            .get(&native_url)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+        {
+            if response.status().is_success() {
+                let native: Value =
+                    serde_json::from_slice(&bounded(response, 4 * 1024 * 1024).await?)
+                        .map_err(|error| error.to_string())?;
+                if native["source"] != "devyy" || native["slug"] != id {
+                    return Err("The store returned a different extension".into());
+                }
+                return Ok(native);
+            }
+        }
+        if source == Some("devyy") {
+            return Err("This extension is unavailable from the Devyy Store".into());
+        }
+    }
     let response = client
         .get(format!("{API}/{publisher}/{name}/{}/latest", platform()))
         .timeout(Duration::from_secs(15))
@@ -580,18 +612,36 @@ pub async fn list_extensions(app: AppHandle) -> Result<Vec<InstalledExtension>, 
 pub async fn install_extension(
     id: String,
     request_id: Option<String>,
+    source: Option<String>,
     app: AppHandle,
     state: State<'_, ExtensionStore>,
 ) -> Result<InstalledExtension, String> {
     report_install_progress(&app, &id, &request_id, "resolving", 0, None);
-    let details = extension_details(id.clone()).await?;
+    let details = registry_extension_details(&id, source.as_deref()).await?;
     validate_registry_platform(&details, platform())?;
     let url = details["files"]["download"]
         .as_str()
         .ok_or("This extension has no downloadable package")?;
-    if !url.starts_with("https://open-vsx.org/api/") {
+    let native_url = format!("{}/api/store/packages/{id}", crate::store::catalog_origin());
+    let from_devyy = details["source"] == "devyy";
+    if (from_devyy && url != native_url)
+        || (!from_devyy && !url.starts_with("https://open-vsx.org/api/"))
+    {
         return Err("Invalid registry download URL".into());
     }
+    let digest = if from_devyy {
+        Some(
+            details["sha256"]
+                .as_str()
+                .filter(|value| {
+                    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+                .ok_or("Devyy Store package has no valid checksum")?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     let root = directory(&app)?;
     let response = client()?
         .get(url)
@@ -612,6 +662,31 @@ pub async fn install_extension(
     let lock = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().map_err(|e| e.to_string())?;
+        if let Some(expected) = digest {
+            use ring::digest::{Context, SHA256};
+            use std::io::Read;
+            let mut reader = package.reopen().map_err(|error| error.to_string())?;
+            let mut hasher = Context::new(&SHA256);
+            let mut buffer = [0; 64 * 1024];
+            loop {
+                let read = reader
+                    .read(&mut buffer)
+                    .map_err(|error| error.to_string())?;
+                if read == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..read]);
+            }
+            let actual: String = hasher
+                .finish()
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            if !actual.eq_ignore_ascii_case(&expected) {
+                return Err("Devyy Store package checksum did not match".into());
+            }
+        }
         install_package(
             &root,
             package.reopen().map_err(|e| e.to_string())?,

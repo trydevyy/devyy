@@ -18985,13 +18985,6 @@ dialog.devyy-modal::backdrop,
   text-shadow: none !important;
 }
 
-/* Agent activity uses the same inset surfaces as the editor. */
-.agent-activity {
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--paper);
-  padding: 5px 9px;
-}
 .agent-activity[open] > summary {
   margin-bottom: 5px;
 }
@@ -19065,4 +19058,167 @@ dialog.devyy-modal::backdrop,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Extension pages share the flat settings rows used by the workbench. */
+.extension-settings-page .extension-settings-section {
+  border: 0;
+  padding: 0;
+}
+.extension-page-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.extension-page-title h2,
+.extension-page-title p {
+  margin: 0;
+}
+.extension-page-title h2 {
+  font-size: calc(15px * var(--ui-text-scale, 1));
+}
+.extension-page-title p {
+  color: var(--muted);
+  font-size: calc(11px * var(--ui-text-scale, 1));
+}
+.extension-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 16px;
+}
+.extension-setting-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+.extension-setting-control .setting-inline-form {
+  min-width: 0;
+}
+.extension-setting-control .icon-button {
+  flex: none;
+}
+@media (max-width: 720px) {
+  .extension-setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .extension-setting-control {
+    justify-content: space-between;
+  }
+}
+
+/* SSH and port forms share a compact header and a single scrollable work area. */
+dialog.devyy-modal.service-dialog {
+  width: min(510px, calc(100vw - 28px));
+  padding: 0;
+  overflow: hidden;
+}
+.service-dialog > form > .devyy-modal-heading {
+  padding: 17px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.service-dialog .devyy-modal-icon {
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.service-dialog .devyy-add-dialog-body {
+  padding: 18px 20px;
+}
+.service-dialog .devyy-modal-fields label {
+  color: var(--secondary);
+}
+.service-dialog .devyy-modal-fields :is(input, .devyy-select) {
+  min-height: 36px;
+}
+.service-form-section {
+  margin: 0;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  font-weight: 600;
+}
+.ssh-server-fields label:first-child {
+  grid-column: 1 / -1;
+}
+.service-dialog .ssh-key-setting {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.service-dialog .ssh-key-setting strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.agent-activity-label {
+  gap: 8px;
+}
+.agent-activity ul {
+  margin-inline-start: 6px;
+  padding-inline-start: 0;
+  gap: 9px;
+}
+.agent-activity li {
+  gap: 8px;
+}
+.agent-activity li > svg {
+  background: var(--paper);
+  box-sizing: content-box;
+  padding: 2px;
+  margin-inline-start: -9px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.agent-activity li > svg[aria-label="Failed"] {
+  color: var(--red, var(--ink));
+}
+.agent-activity li strong {
+  font-weight: 500;
+}
+.agent-reasoning {
+  margin-inline-start: 6px;
+}
+
+.port-visibility-options {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  padding: 10px 0 0;
+  margin: 0;
+}
+.port-visibility-options legend {
+  padding: 0;
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  font-weight: 600;
+}
+.port-visibility-options label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.port-visibility-options label:has(input:checked) {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+.port-visibility-options input {
+  accent-color: var(--accent);
+}
+.port-visibility-options span {
+  display: grid;
+  gap: 3px;
+}
+.port-visibility-options strong {
+  font-weight: 500;
+}
+.port-visibility-options small {
+  color: var(--muted);
+}
+.service-dialog-port .devyy-modal-fields label:last-child {
+  grid-column: 1 / -1;
 }
