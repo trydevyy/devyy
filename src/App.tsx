@@ -90,6 +90,7 @@ import {
   Play,
   Radio,
   Search,
+  Server,
   Settings2,
   SplitSquareHorizontal,
   TerminalSquare,
@@ -195,6 +196,7 @@ import {
   readLocal,
   BUILTIN_OUTPUT_SERVICES,
   type FileEntry,
+  type GitChange,
   type GitState,
   type LspDiagnostic,
   type OutputEntry,
@@ -204,6 +206,14 @@ import {
   type Tab,
   type Workspace,
 } from "./lib/types";
+import {
+  readRecentFolders,
+  writeRecentFolders,
+  type RecentFolder,
+} from "./lib/recentFolders";
+import { requestRemoteOpen } from "./lib/ssh";
+import { setCursorPosition, cursorPosition } from "./lib/cursorPosition";
+import CursorStatus from "./components/CursorStatus";
 import { seed, demoEntries } from "./lib/demo";
 import {
   native,
@@ -276,8 +286,47 @@ function whenWorkspaceIdle(work: () => void) {
   else setTimeout(work, 120);
 }
 
+/** The key a tab is grouped by. Kept stable so the grouping can be cached. */
+function tabPath(tab: { path: string }) {
+  return tab.path;
+}
+
+/** A stable empty change list so the file tree does not re-sort for nothing. */
+const emptyChanges: GitChange[] = [];
+
 function afterWorkspaceIdle(): Promise<void> {
   return afterWorkspacePaint().then(() => new Promise(whenWorkspaceIdle));
+}
+
+/** Adds a local folder to the history and persists the new list. */
+function rememberLocalFolderIn(
+  current: RecentFolder[],
+  path: string,
+): RecentFolder[] {
+  const list = [
+    { path },
+    ...current.filter((entry) => entry.path !== path || !!entry.serverId),
+  ].slice(0, 8);
+  writeRecentFolders(list);
+  return list;
+}
+
+/** Adds an SSH workspace to the history and persists the new list. */
+function rememberRemoteFolderIn(
+  current: RecentFolder[],
+  serverId: string,
+  remotePath: string,
+  label: string,
+): RecentFolder[] {
+  const list = [
+    { path: remotePath, serverId, remotePath, label },
+    ...current.filter(
+      (entry) =>
+        !(entry.serverId === serverId && entry.remotePath === remotePath),
+    ),
+  ].slice(0, 8);
+  writeRecentFolders(list);
+  return list;
 }
 
 function PreferencesDialog({
@@ -459,17 +508,24 @@ export default function App() {
     >("terminal"),
     [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [fileSplits, setFileSplits] = useState<SplitGroup<string>[]>([]);
-  const fileSplit = fileSplits.find(
-    (group) =>
-      group.includes(active) &&
-      group.every((path) => tabs.some((tab) => tab.path === path)),
+  const fileSplit = useMemo(
+    () =>
+      fileSplits.find(
+        (group) =>
+          group.includes(active) &&
+          group.every((path) => tabs.some((tab) => tab.path === path)),
+      ),
+    [fileSplits, active, tabs],
   );
   const sectionRef = useRef(section);
   sectionRef.current = section;
   const markdownSplit =
     !fileSplit && language(active) === "markdown" && markdownMode === "split";
   const split = Boolean(fileSplit || markdownSplit);
-  const fileTabGroups = groupedTabs(tabs, (tab) => tab.path, fileSplits);
+  const fileTabGroups = useMemo(
+    () => groupedTabs(tabs, tabPath, fileSplits),
+    [tabs, fileSplits],
+  );
   const [focus, setFocus] = useState(false),
     [palette, setPalette] = useState<"files" | "commands" | null>(null);
   const [settings, setSettings] = useState<Settings>(() =>
@@ -619,14 +675,11 @@ export default function App() {
   );
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const diffRequest = useRef(0);
-  const [cursor, setCursor] = useState({ line: 1, col: 1 }),
-    [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const [terminalId, setTerminalId] = useState<number | null>(null),
     [pendingRun, setPendingRun] = useState<string | null>(null);
   const [lspStatus, setLspStatus] = useState<Record<string, string>>({}),
-    [recent, setRecent] = useState<string[]>(() =>
-      readLocal("devyy.recent", []),
-    ),
+    [recent, setRecent] = useState<RecentFolder[]>(() => readRecentFolders()),
     [workspaceScan, setWorkspaceScan] = useState(false),
     [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [appVersion, setAppVersion] = useState<string>();
@@ -713,12 +766,18 @@ export default function App() {
   tabsRef.current = tabs;
   wsRef.current = workspace;
   activeRef.current = active;
-  const tab = tabs.find((t) => t.path === active),
-    dirty = new Set(
-      tabs
-        .filter((t) => t.content !== t.saved || t.modified === "devyy:new")
-        .map((t) => t.path),
-    );
+  const tab = tabs.find((t) => t.path === active);
+  // The dirty set is shared with the file tree. Recreating it on every render
+  // would make the tree re-render for changes it does not care about.
+  const dirty = useMemo(
+    () =>
+      new Set(
+        tabs
+          .filter((t) => t.content !== t.saved || t.modified === "devyy:new")
+          .map((t) => t.path),
+      ),
+    [tabs],
+  );
   const busyRef = useRef(false);
   const workspaceWaiters = useRef<(() => void)[]>([]);
   const workspaceOpenRequest = useRef(0);
@@ -785,7 +844,16 @@ export default function App() {
   const draggedTab = useRef<string | null>(null);
   const uiRef = useRef({ focus, palette, settingsOpen, help, dialog });
   uiRef.current = { focus, palette, settingsOpen, help, dialog };
-  const bindings = bindingsWith(settings.bindings);
+  // Resolving the shortcuts is not free, and the result is passed to several
+  // panels. It only changes when the user changes a binding.
+  const bindings = useMemo(
+    () => bindingsWith(settings.bindings),
+    [settings.bindings],
+  );
+  const shortcuts = useMemo(
+    () => Object.values(bindings).filter(Boolean),
+    [bindings],
+  );
   const bindingsRef = useRef(bindings);
   bindingsRef.current = bindings;
   function resetLayout() {
@@ -873,11 +941,13 @@ export default function App() {
       .forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, [updateChrome, settingsOpen]);
-  function notify(error: unknown, isError = true) {
+  // The toast helper is passed to several panels. A stable identity keeps
+  // those panels from re-rendering for no reason.
+  const notify = useCallback((error: unknown, isError = true) => {
     const message = String(error).replace(/^Error: /, "");
     if (isError) showToast.error(message);
     else showToast.success(message);
-  }
+  }, []);
   const pendingOutput = useRef<OutputEntry[]>([]);
   const outputTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
@@ -1399,6 +1469,22 @@ export default function App() {
     return changeWorkspace({ path, remoteName, remoteServerId });
   }
 
+  /**
+   * Opens a history entry. Local folders open directly. Remote workspaces go
+   * back to the Remote Explorer so the saved credentials are reused.
+   */
+  async function openRecentFolder(entry: RecentFolder) {
+    if (entry.serverId) {
+      const opened = await requestRemoteOpen(entry.serverId, entry.remotePath);
+      if (!opened)
+        showToast.error(
+          "Open the Remote Explorer to reconnect to this server.",
+        );
+      return;
+    }
+    await openFolder(entry.path);
+  }
+
   async function changeWorkspace({
     path,
     remoteName,
@@ -1506,10 +1592,20 @@ export default function App() {
       setTerminalId(null);
       if (!disconnect && !remoteName)
         setRecent((old) => {
-          const list = [chosen, ...old.filter((p) => p !== chosen)].slice(0, 5);
-          localStorage.setItem("devyy.recent", JSON.stringify(list));
+          const list = rememberLocalFolderIn(old, chosen);
           return list;
         });
+      if (!disconnect && remoteName && remoteServerId) {
+        setRecent((old) => {
+          const list = rememberRemoteFolderIn(
+            old,
+            remoteServerId,
+            workspace.remotePath ?? remoteName,
+            remoteName,
+          );
+          return list;
+        });
+      }
       workspaceServices.current = initializeExtensions()
         .catch((error) => log(String(error)))
         .then(() => syncExtensionHost())
@@ -1945,15 +2041,7 @@ export default function App() {
   };
   useEffect(() => {
     publishExtensionState.current();
-  }, [
-    tabs,
-    active,
-    cursor,
-    settings.theme,
-    fileSplit,
-    diffActive,
-    markdownModes,
-  ]);
+  }, [tabs, active, settings.theme, fileSplit, diffActive, markdownModes]);
   useEffect(() => {
     let viewportTimer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
@@ -2391,12 +2479,7 @@ export default function App() {
   );
   const handleCursor = useCallback(
     (path: string, line: number, col: number) => {
-      if (activeRef.current === path)
-        setCursor((previous) =>
-          previous.line === line && previous.col === col
-            ? previous
-            : { line, col },
-        );
+      if (activeRef.current === path) setCursorPosition({ line, col });
     },
     [],
   );
@@ -3977,7 +4060,7 @@ export default function App() {
       setDialog({
         title: "Go to line",
         description: "Enter a line number in the current file.",
-        initial: String(cursor.line),
+        initial: String(cursorPosition().line),
         label: "Go to line",
         submit: async (value) => {
           const n = Number(value);
@@ -4063,15 +4146,40 @@ export default function App() {
     }
     return commands;
   }, [installedExtensions, extensionContexts]);
-  const commands: PaletteItem[] = commandInfo.map(([id, label, detail]) => ({
-    id,
-    label,
-    detail,
-    shortcut: displayBinding(bindings[id]),
-    run: commandActions[id],
-  }));
-  commands.push(...extensionCommands);
-  commandRef.current = commands;
+  // The palette re-scores its whole list whenever the items change, so the
+  // command list is built once. The actions are read through a ref so the
+  // latest ones always run.
+  const commandActionsRef = useRef(commandActions);
+  commandActionsRef.current = commandActions;
+  const commands = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = commandInfo.map(([id, label, detail]) => ({
+      id,
+      label,
+      detail,
+      shortcut: displayBinding(bindings[id]),
+      run: () => commandActionsRef.current[id]?.(),
+    }));
+    items.push(...extensionCommands);
+    return items;
+  }, [bindings, extensionCommands]);
+  commandRef.current = commands; // The palette re-scores its whole list whenever the items change. Building
+  // the file entries once keeps a large project from slowing the palette down.
+  const paletteFiles = useMemo(
+    () =>
+      workspace.files
+        .filter((f) => !f.directory)
+        .map((f) => ({
+          id: f.path,
+          label: f.name,
+          detail: f.path,
+          run: () => void openFile(f.path),
+        })),
+    [workspace.files],
+  );
+  const paletteItems = useMemo(
+    () => (palette === "commands" ? commands : paletteFiles),
+    [palette, commands, paletteFiles],
+  );
   const shortcutData = useRef({
     installedExtensions,
     contexts: hostContexts,
@@ -4514,8 +4622,34 @@ export default function App() {
         danger: true,
         action: () => void deleteItem(path),
       },
+      ...(directory && workspace.remotePath && activeServerId
+        ? [
+            {
+              label: "Set as SSH project folder",
+              separator: true,
+              action: () => void setSshProjectFolder(path),
+            },
+          ]
+        : []),
       ...contributedMenu("explorer/context", path, !!directory),
     ]);
+  }
+
+  /**
+   * Points the connected SSH target at a folder inside the remote workspace so
+   * the next connection opens there.
+   */
+  async function setSshProjectFolder(relativePath: string) {
+    const serverId = activeServerId;
+    const root = workspace.remotePath;
+    if (!serverId || !root) return;
+    const remotePath = `${root.replace(/\/$/, "")}/${relativePath}`;
+    const opened = await requestRemoteOpen(serverId, remotePath);
+    if (opened) {
+      showToast.success(`Project folder set to ${remotePath}`);
+      return;
+    }
+    showToast.error("Could not update the SSH project folder.");
   }
   function tabMenu(e: React.MouseEvent, path: string) {
     const order = fileTabGroups.flat();
@@ -4935,7 +5069,7 @@ export default function App() {
             placement="editor"
             viewId={t.webviewId}
             visible={visible}
-            shortcuts={Object.values(bindings).filter(Boolean)}
+            shortcuts={shortcuts}
           />
         ) : t.previewKind && !previewSources[t.path] ? (
           <FilePreview
@@ -5007,8 +5141,29 @@ export default function App() {
       .querySelector<HTMLElement>('.tabs [role="tab"][aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
-  const errors = problems.filter((p) => p.severity === 1).length,
-    warnings = problems.filter((p) => p.severity === 2).length;
+  // Counting the diagnostics in one pass keeps a large problem list cheap.
+  const { errors, warnings } = useMemo(() => {
+    let count = 0;
+    let notices = 0;
+    for (const problem of problems) {
+      if (problem.severity === 1) count++;
+      else if (problem.severity === 2) notices++;
+    }
+    return { errors: count, warnings: notices };
+  }, [problems]);
+  // The AI panel keeps these props so it only re-renders when the file or the
+  // shortcuts actually change.
+  const aiFile = useMemo(
+    () =>
+      tab && !tab.webviewId && !tab.previewKind && tab.path !== "devyy:settings"
+        ? { path: tab.path, content: tab.content, readOnly: tab.readOnly }
+        : undefined,
+    [tab],
+  );
+  const openAiSettings = useCallback(() => {
+    setSettingsPage("ai");
+    setSettingsOpen(true);
+  }, []);
   const branchName = git?.branch ?? "local";
   const workbench = (
     <>
@@ -5053,24 +5208,28 @@ export default function App() {
                 sideOffset={6}
                 onCloseAutoFocus={(e) => e.preventDefault()}
               >
-                {recent.slice(0, 8).map((path) => (
+                {recent.slice(0, 8).map((entry) => (
                   <button
-                    key={path}
+                    key={`${entry.serverId ?? "local"}:${entry.path}`}
                     type="button"
                     className="header-menu-item"
                     onClick={() => {
                       setWorkspaceMenuOpen(false);
-                      void openFolder(path);
+                      void openRecentFolder(entry);
                     }}
                   >
                     <span className="header-menu-check-slot">
-                      {workspace.root === path && (
+                      {workspace.root === entry.path && (
                         <Check size={13} className="header-menu-checked" />
                       )}
                     </span>
                     <span className="header-menu-item-label">
-                      {path.split(/[\\/]/).pop() || path}
-                      <small className="header-menu-description">{path}</small>
+                      {entry.serverId
+                        ? entry.label || entry.path
+                        : entry.path.split(/[\\/]/).pop() || entry.path}
+                      <small className="header-menu-description">
+                        {entry.serverId ? `SSH · ${entry.path}` : entry.path}
+                      </small>
                     </span>
                   </button>
                 ))}
@@ -5487,7 +5646,7 @@ export default function App() {
                   files={workspace.files}
                   active={active}
                   dirty={dirty}
-                  changes={git?.changes ?? []}
+                  changes={git?.changes ?? emptyChanges}
                   ignored={gitIgnored}
                   expanded={expandedFolders}
                   onExpandedChange={setExpandedFolders}
@@ -6165,18 +6324,28 @@ export default function App() {
                     {!!recent.length && (
                       <section className="recent" aria-label="Recent projects">
                         <div className="section-label">Recent projects</div>
-                        {recent.map((path) => (
+                        {recent.map((entry) => (
                           <button
-                            key={path}
-                            title={path}
-                            onClick={() => void openFolder(path)}
+                            key={`${entry.serverId ?? "local"}:${entry.path}`}
+                            title={entry.serverId ? entry.path : entry.path}
+                            onClick={() => void openRecentFolder(entry)}
                           >
-                            <FolderOpen size={14} />
+                            {entry.serverId ? (
+                              <Server size={14} />
+                            ) : (
+                              <FolderOpen size={14} />
+                            )}
                             <span>
                               <span className="recent-name">
-                                {filename(path)}
+                                {entry.serverId
+                                  ? entry.label || filename(entry.path)
+                                  : filename(entry.path)}
                               </span>
-                              <small>{path}</small>
+                              <small>
+                                {entry.serverId
+                                  ? `SSH · ${entry.path}`
+                                  : entry.path}
+                              </small>
                             </span>
                             <ArrowUpRight size={14} />
                           </button>
@@ -6690,9 +6859,7 @@ export default function App() {
                           commands.find((c) => c.id === "goto")?.run()
                         }
                       >
-                        <span>
-                          Ln {cursor.line}, Col {cursor.col}
-                        </span>
+                        <CursorStatus />
                       </button>
                       <button
                         title="Indentation preferences"
@@ -6740,22 +6907,12 @@ export default function App() {
         </main>
         <AIWorkspace
           peekOnDrag={settings.aiPanelOnDrag}
-          file={
-            tab &&
-            !tab.webviewId &&
-            !tab.previewKind &&
-            tab.path !== "devyy:settings"
-              ? { path: tab.path, content: tab.content, readOnly: tab.readOnly }
-              : undefined
-          }
+          file={aiFile}
           cwd={workspace.root === "demo" ? undefined : workspace.root}
-          onSettings={() => {
-            setSettingsPage("ai");
-            setSettingsOpen(true);
-          }}
+          onSettings={openAiSettings}
           onReview={reviewAISuggestion}
           onApproveAll={applyAllAIProposals}
-          shortcuts={Object.values(bindings).filter(Boolean)}
+          shortcuts={shortcuts}
         />
       </div>
     </>
@@ -6807,18 +6964,7 @@ export default function App() {
             mode={palette}
             onModeChange={setPalette}
             onClose={() => setPalette(null)}
-            items={
-              palette === "commands"
-                ? commands
-                : workspace.files
-                    .filter((f) => !f.directory)
-                    .map((f) => ({
-                      id: f.path,
-                      label: f.name,
-                      detail: f.path,
-                      run: () => void openFile(f.path),
-                    }))
-            }
+            items={paletteItems}
           />
         )}
         {settingsOpen && (

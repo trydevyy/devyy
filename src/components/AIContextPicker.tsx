@@ -114,14 +114,15 @@ export default function AIContextPicker({
       <button
         ref={anchor}
         type="button"
-        className="icon-button"
+        className="icon-button ai-attach-trigger"
         aria-label="Attach context"
         title="Attach files, problems, terminals, or a selection"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
       >
-        <Paperclip size={15} />
+        <Paperclip size={14} />
+        <span aria-hidden="true">Attach</span>
       </button>
       {open && (
         <AIPopover

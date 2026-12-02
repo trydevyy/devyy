@@ -510,12 +510,15 @@ export interface EditorProps {
   onBreakpoint: (path: string, line: number) => void;
 }
 function Editor(props: EditorProps) {
+  // The language is only guessed from the start of the file, so the guess
+  // does not need to be redone on every keystroke.
+  const languageSample = props.value.slice(0, 4096);
   const inferredLanguage = useMemo(
     () =>
       !props.languageId && !languageDescription(props.path)
-        ? detectContentLanguage(props.value)
+        ? detectContentLanguage(languageSample)
         : undefined,
-    [props.languageId, props.path, props.value],
+    [props.languageId, props.path, languageSample],
   );
   const host = useRef<HTMLDivElement>(null),
     editor = useRef<EditorView | null>(null),

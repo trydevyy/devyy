@@ -84,6 +84,31 @@ fn sources_at(config: &Path) -> Vec<ImportSource> {
             "vscode",
             "User/settings.json",
         ),
+        ("trae", "Trae", "Trae", "vscode", "User/settings.json"),
+        (
+            "antigravity",
+            "Antigravity",
+            "Antigravity",
+            "vscode",
+            "User/settings.json",
+        ),
+        ("kiro", "Kiro", "Kiro", "vscode", "User/settings.json"),
+        ("void", "Void", "Void", "vscode", "User/settings.json"),
+        (
+            "positron",
+            "Positron",
+            "Positron",
+            "vscode",
+            "User/settings.json",
+        ),
+        (
+            "codeium",
+            "Codeium",
+            "Codeium",
+            "vscode",
+            "User/settings.json",
+        ),
+        ("pearai", "PearAI", "PearAI", "vscode", "User/settings.json"),
         ("zed", "Zed", "zed", "zed", "settings.json"),
     ] {
         let path = config.join(directory).join(file);

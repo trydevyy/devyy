@@ -6428,8 +6428,8 @@ button.split-tab-indicator:hover {
 }
 
 .import-sources {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 8px;
   margin: 20px 0;
 }
@@ -6438,18 +6438,34 @@ button.split-tab-indicator:hover {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   text-align: left;
+  background: var(--paper);
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
 }
 
 .import-sources > button:hover,
 .import-sources > button.selected {
   background: var(--hover);
+  border-color: var(--accent-line);
 }
 
-.import-sources > button > span {
+.import-source-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.import-source-text {
   flex: 1;
   min-width: 0;
 }
@@ -6458,7 +6474,7 @@ button.split-tab-indicator:hover {
   display: block;
   font-size: calc(12px * var(--ui-text-scale, 1));
   font-weight: 500;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
 }
 
 .import-sources small {
@@ -6467,10 +6483,46 @@ button.split-tab-indicator:hover {
   font-size: calc(9px * var(--ui-text-scale, 1));
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
 }
 
 .import-preview {
   margin: 20px 0;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--paper);
+}
+
+.import-preview-header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 6px;
+}
+
+.import-preview-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.import-preview-header > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.import-preview-header small {
+  color: var(--muted);
+  font-size: calc(10px * var(--ui-text-scale, 1));
 }
 
 .import-preview h4 {
@@ -6503,7 +6555,13 @@ button.split-tab-indicator:hover {
   font-size: calc(11px * var(--ui-text-scale, 1));
 }
 
-.import-preview .primary {
+.import-extensions-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.import-apply {
   margin-top: 10px;
 }
 
@@ -6789,6 +6847,23 @@ button.split-tab-indicator:hover {
 
 .setup-scroll .settings-import > .settings-note {
   display: none;
+}
+
+.setup-intro {
+  margin-bottom: 4px;
+}
+
+.setup-intro h3 {
+  font-size: calc(14px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.setup-intro p {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  line-height: 1.6;
 }
 
 :root[data-motion="reduced"] .setup-dialog {
@@ -11794,6 +11869,63 @@ body {
   color: var(--ink-muted);
 }
 
+/* The change list stays collapsed so a large edit set does not flood the
+   conversation. */
+.ai-proposals-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.ai-proposals-toggle:hover {
+  background: var(--hover);
+}
+
+.ai-proposals-chevron {
+  flex: none;
+  transition: transform 140ms ease;
+}
+
+.ai-proposals-chevron.open {
+  transform: rotate(90deg);
+}
+
+.ai-proposal-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.ai-proposal-group {
+  display: grid;
+  gap: 6px;
+}
+
+.ai-proposal-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: calc(10.5px * var(--ui-text-scale, 1));
+  font-weight: 600;
+}
+
+.ai-proposal-group-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-proposal-group-title > small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 .ai-approve-all-btn {
   font-size: calc(11px * var(--ui-text-scale, 1));
   font-weight: 600;
@@ -12900,7 +13032,6 @@ input[type="checkbox"]:disabled {
   max-width: 100%;
   overflow-wrap: anywhere;
   animation: ai-word-reveal 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, filter, transform;
 }
 
 @keyframes ai-word-reveal {
@@ -13312,6 +13443,86 @@ input[type="checkbox"]:disabled {
 .extension-setting textarea {
   min-height: 90px;
   user-select: text;
+}
+
+/* Extension settings live in their own Settings category. */
+.extension-settings {
+  display: grid;
+  gap: 10px;
+}
+
+.extension-settings-group {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+.extension-settings-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.extension-settings-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.extension-settings-group > summary > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.extension-settings-group > summary strong {
+  font-size: calc(12.5px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-settings-group > summary small {
+  color: var(--muted);
+  font-size: calc(10.5px * var(--ui-text-scale, 1));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-settings-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+
+.extension-settings-group[open] .extension-settings-chevron {
+  transform: rotate(90deg);
+}
+
+.extension-settings-section {
+  padding: 0 13px 6px;
+  border-top: 1px solid var(--line);
+}
+
+.extension-settings-section > .settings-group-title {
+  margin-top: 12px;
+}
+
+.setting-inline-form {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 460px;
+}
+
+.setting-inline-form > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .file-preview {
@@ -15888,6 +16099,68 @@ dialog.provider-add-dialog {
   overflow-wrap: anywhere;
 }
 
+/* Sign-in helper: shows which credentials Devyy can use before asking. */
+.ssh-auth-summary {
+  display: grid;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.ssh-auth-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ssh-auth-choices > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  min-height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.ssh-auth-choices > button:hover {
+  color: var(--ink);
+}
+
+.ssh-auth-choices > button.active {
+  color: var(--ink);
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.ssh-auth-choices > button > span {
+  white-space: nowrap;
+}
+
+.ssh-auth-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(12px * var(--ui-text-scale, 1));
+  line-height: 1.5;
+}
+
+.ssh-auth-note-inline {
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
 .ssh-explorer {
   display: grid;
   gap: 10px;
@@ -16203,6 +16476,14 @@ dialog.provider-add-dialog {
   color: var(--secondary);
   min-height: 24px;
   font-size: 11px;
+}
+
+/* The title keeps its width so the row does not jump while the agent works. */
+.agent-activity-title {
+  min-width: 8.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-activity ul {
@@ -18215,11 +18496,6 @@ dialog.devyy-modal::backdrop,
   translate: none;
 }
 
-:root[data-runtime="native"][data-platform="linux"] .ai-stream-word {
-  animation-name: fade-in;
-  will-change: auto;
-}
-
 .devyy-modal-heading {
   display: flex;
   align-items: flex-start;
@@ -18432,6 +18708,88 @@ dialog.devyy-modal::backdrop,
   background: var(--paper);
 }
 
+/* Shared shell for the dialogs that add something to Devyy. */
+.devyy-add-dialog {
+  width: min(480px, calc(100vw - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.devyy-add-dialog > form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+
+.devyy-add-dialog > form > .devyy-modal-heading {
+  flex: none;
+  padding: 18px 20px 12px;
+  gap: 11px;
+}
+
+.devyy-add-dialog .devyy-modal-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--hover);
+}
+
+.devyy-add-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: 14px;
+  padding: 4px 20px 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: auto;
+}
+
+.devyy-add-dialog-body .devyy-modal-fields {
+  display: grid;
+  gap: 11px;
+  margin: 0;
+}
+
+.devyy-add-dialog-body .devyy-modal-fields label {
+  display: grid;
+  gap: 5px;
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  color: var(--muted);
+}
+
+.devyy-add-dialog-body .devyy-modal-fields :is(input, .devyy-select) {
+  width: 100%;
+  min-height: 34px;
+  background: var(--paper);
+}
+
+.devyy-add-dialog > form > .devyy-modal-actions {
+  flex: none;
+  margin: 0;
+  padding: 12px 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.devyy-dialog-section-label {
+  display: block;
+  color: var(--muted);
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  font-weight: 600;
+  margin-bottom: 7px;
+}
+
+.devyy-dialog-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--ui-text-scale, 1));
+  line-height: 1.55;
+}
+
 /* Compact forms keep their actions visible while the fields scroll. */
 .devyy-modal.compact-dialog.compact-dialog-form {
   padding: 0;
@@ -18624,4 +18982,65 @@ dialog.devyy-modal::backdrop,
   color: transparent !important;
   -webkit-text-fill-color: transparent !important;
   text-shadow: none !important;
+}
+
+/* Agent activity uses the same inset surfaces as the editor. */
+.agent-activity {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  padding: 5px 9px;
+}
+.agent-activity[open] > summary {
+  margin-bottom: 5px;
+}
+.agent-activity li > span {
+  flex: 1;
+}
+.agent-command-output {
+  margin-block: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--shell);
+}
+.agent-command-output header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px 3px;
+  border-bottom: 1px solid var(--line);
+}
+.agent-command-output header button {
+  margin-inline-start: auto;
+}
+.agent-command-output pre {
+  padding: 8px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  user-select: text;
+}
+.ai-workspace .ai-composer {
+  border-radius: 12px;
+}
+.ai-composer-tools {
+  gap: 6px;
+}
+.ai-composer-tools .ai-attach-trigger {
+  width: auto;
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: calc(11px * var(--ui-text-scale, 1));
+  color: var(--secondary);
+}
+.ai-composer-tools .ai-attach-current,
+.ai-composer-tools .ai-attach-trigger {
+  background: var(--hover);
+  border-radius: 6px;
+}
+.ai-message-user > p {
+  line-height: 1.55;
 }

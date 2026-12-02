@@ -155,6 +155,19 @@ async function fixture(
           finishSignIn() {
             emit("terminal-exit", { id: terminalSerial, success: true });
           },
+          commandOutput(output: string) {
+            emit("devyy-ai", {
+              requestId,
+              kind: "tool",
+              data: {
+                id: "command-1",
+                name: "run_command",
+                path: "",
+                status: "running",
+                output,
+              },
+            });
+          },
           agent() {
             emit("devyy-ai", {
               requestId,
@@ -542,6 +555,7 @@ async function control(
     | "delta"
     | "reasoning"
     | "agent"
+    | "commandOutput"
     | "finish"
     | "usage"
     | "extension"
@@ -1616,6 +1630,13 @@ test("thinking summaries stream separately, collapse, and persist with the reply
   await expect(
     page.locator(".ai-message-assistant .ai-markdown"),
   ).not.toContainText("Comparing the available approaches.");
+  await control(page, "commandOutput", "one\ntwo\nthree\nfour\nfive");
+  const output = thinking.getByLabel("Recent command output");
+  await expect(output).not.toContainText("one");
+  await thinking.getByRole("button", { name: "Expand command output" }).click();
+  await expect(output).toContainText("one");
+  await control(page, "commandOutput", "one\ntwo\nthree\nfour\nfive\nsix");
+  await expect(output).toContainText("six");
   await control(page, "delta", "Here is the answer.");
   await control(page, "finish");
   await expect(summary).toContainText("Agent activity");
@@ -1952,9 +1973,17 @@ test("workspace access requires consent and agent proposals are reviewed before 
   );
   await control(page, "finish");
 
-  const proposal = page
-    .locator(".ai-proposal")
-    .filter({ hasText: "src/main.rs" });
+  // The change list stays collapsed so a large edit set does not flood the
+  // conversation.
+  const changes = page.getByRole("button", {
+    name: /\d+ files? changed/,
+  });
+  await expect(changes).toBeVisible();
+  await expect(changes).toHaveAttribute("aria-expanded", "false");
+  await changes.click();
+  await expect(changes).toHaveAttribute("aria-expanded", "true");
+
+  const proposal = page.locator(".ai-proposal").filter({ hasText: "main.rs" });
   await expect(
     page.getByRole("button", { name: "Apply to editor", exact: true }),
   ).toBeVisible();
@@ -1965,9 +1994,7 @@ test("workspace access requires consent and agent proposals are reviewed before 
   await expect(page.locator(".code-editor .cm-content:visible")).toContainText(
     "agent edit",
   );
-  const created = page
-    .locator(".ai-proposal")
-    .filter({ hasText: "src/new.rs" });
+  const created = page.locator(".ai-proposal").filter({ hasText: "new.rs" });
   await created.getByRole("button", { name: "Review diff" }).click();
   await page
     .getByRole("button", { name: "Apply to editor", exact: true })
@@ -2737,4 +2764,28 @@ test("large diagnostic bursts render a bounded Problems viewport and clear stale
   ).toBeVisible();
   await page.evaluate(() => (window as any).aiFixture.problems(0));
   await expect(page.getByText("No problems detected")).toBeVisible();
+});
+
+test("the chat removes the XML-like wrappers models add around their answer", async ({
+  page,
+}) => {
+  await fixture(page);
+  await start(page);
+  await page
+    .getByRole("textbox", { name: "Message Devyy AI" })
+    .fill("Summarize the change");
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Stop AI response" }),
+  ).toBeVisible();
+  // The tag arrives in pieces, the way a stream delivers it.
+  await control(page, "delta", "<resp");
+  await control(page, "delta", "onse>");
+  await control(page, "delta", "All good.");
+  await control(page, "delta", "</response>");
+  await control(page, "finish");
+  const reply = page.locator(".ai-message-assistant .ai-markdown");
+  await expect(reply).toContainText("All good.");
+  await expect(reply).not.toContainText("<response>");
+  await expect(reply).not.toContainText("</response>");
 });

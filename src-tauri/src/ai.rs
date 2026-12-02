@@ -43,6 +43,13 @@ const SYSTEM: &str = "You are Devyy, a thoughtful coding assistant inside an IDE
 const MAX_INPUT: usize = 512 * 1024;
 const MAX_EVENT: usize = 2 * 1024 * 1024;
 
+/// Marker used when the provider stops because the reply reached the model's
+/// output limit. The turn continues instead of failing.
+pub(crate) const OUTPUT_LIMIT: &str = "__devyy_output_limit__";
+
+/// How many times a reply is continued after it hits the output limit.
+const MAX_CONTINUATIONS: usize = 6;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Provider {
@@ -755,12 +762,103 @@ fn request(p: &Provider, path: &str) -> Result<reqwest::RequestBuilder, String> 
     }
     Ok(r)
 }
+
+/// How many times a provider request is attempted before the failure is
+/// reported to the user.
+const MAX_ATTEMPTS: usize = 4;
+
+/// How long the agent waits before it retries a failed request.
+const RETRY_DELAY: Duration = Duration::from_millis(600);
+
+/// Whether a failed request is worth trying again.
+///
+/// Rate limits and server errors are temporary. Authentication failures and
+/// other client errors are not, and retrying them only wastes time.
+pub(crate) fn is_retryable_status(status: u16) -> bool {
+    matches!(
+        status,
+        408 | 409 | 425 | 429 | 500 | 502 | 503 | 504 | 522 | 524
+    )
+}
+
+/// Reads the provider's error message so the user sees a useful reason.
+async fn provider_error(response: reqwest::Response) -> String {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    let detail = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .or_else(|| value.get("message").and_then(Value::as_str))
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| {
+            let trimmed = body.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                trimmed.chars().take(400).collect()
+            }
+        });
+    if detail.is_empty() {
+        format!("HTTP {}", status.as_u16())
+    } else {
+        format!("HTTP {}: {}", status.as_u16(), detail)
+    }
+}
+
+/// Sends a provider request and retries temporary failures.
+///
+/// Providers rate limit, drop connections, and return short-lived server
+/// errors often enough that a single failed attempt should never end a turn.
+pub(crate) async fn send_with_retry(
+    p: &Provider,
+    path: &str,
+    body: &Value,
+) -> Result<reqwest::Response, String> {
+    let mut last = String::new();
+    for attempt in 1..=MAX_ATTEMPTS {
+        let response = match request(p, path)?.json(body).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                let detail = if error.is_timeout() {
+                    "request timed out".to_string()
+                } else if error.is_connect() {
+                    "connection failed".to_string()
+                } else {
+                    error.to_string()
+                };
+                last = format!("Could not reach {}: {detail}", p.name);
+                if attempt == MAX_ATTEMPTS {
+                    break;
+                }
+                tokio::time::sleep(RETRY_DELAY * attempt as u32).await;
+                continue;
+            }
+        };
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        let status = response.status().as_u16();
+        let detail = provider_error(response).await;
+        last = format!("{} returned {detail}.", p.name);
+        if !is_retryable_status(status) || attempt == MAX_ATTEMPTS {
+            break;
+        }
+        tokio::time::sleep(RETRY_DELAY * attempt as u32).await;
+    }
+    Err(format!(
+        "{last} Check your key, model, endpoint, and account limits."
+    ))
+}
 #[derive(Deserialize, Clone, Serialize)]
 pub struct Message {
     pub role: String,
     pub content: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatRequest {
     pub request_id: String,
@@ -953,38 +1051,10 @@ impl Sse {
         Ok(events)
     }
 }
-fn stream_event(value: &Value) -> Result<(Option<String>, Option<Value>, bool), String> {
-    if let Some(error) = value.get("error") {
-        return Err(error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("Provider reported an error")
-            .into());
-    }
-    if value
-        .pointer("/choices/0/finish_reason")
-        .and_then(Value::as_str)
-        == Some("length")
-        || value.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("max_tokens")
-    {
-        return Err("The reply reached the model's output limit and is incomplete. Ask for a smaller change or split the request.".into());
-    }
-    if value
-        .pointer("/choices/0/finish_reason")
-        .and_then(Value::as_str)
-        == Some("content_filter")
-    {
-        return Err("The provider stopped this reply because of its content policy.".into());
-    }
+/// Reads the text an event carries, if it carries any.
+fn event_text(value: &Value) -> Option<String> {
     let kind = value["type"].as_str().unwrap_or("");
-    if kind == "response.failed" {
-        return Err(value
-            .pointer("/response/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("Response failed")
-            .into());
-    }
-    let text = value
+    value
         .pointer("/choices/0/delta/content")
         .and_then(Value::as_str)
         .or_else(|| value.pointer("/delta/text").and_then(Value::as_str))
@@ -995,7 +1065,46 @@ fn stream_event(value: &Value) -> Result<(Option<String>, Option<Value>, bool), 
                 None
             }
         })
-        .map(str::to_owned);
+        .map(str::to_owned)
+}
+
+/// Whether an event says the reply stopped at the model's output limit.
+fn reached_output_limit(value: &Value) -> bool {
+    value
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        == Some("length")
+        || value.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("max_tokens")
+}
+
+fn stream_event(value: &Value) -> Result<(Option<String>, Option<Value>, bool), String> {
+    if let Some(error) = value.get("error") {
+        return Err(error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Provider reported an error")
+            .into());
+    }
+    let kind = value["type"].as_str().unwrap_or("");
+    let text = event_text(value);
+    if reached_output_limit(value) {
+        // The text that already arrived is kept so the reply can continue.
+        return Err(OUTPUT_LIMIT.into());
+    }
+    if value
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        == Some("content_filter")
+    {
+        return Err("The provider stopped this reply because of its content policy.".into());
+    }
+    if kind == "response.failed" {
+        return Err(value
+            .pointer("/response/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("Response failed")
+            .into());
+    }
     let usage = value
         .get("usage")
         .filter(|usage| !usage.is_null())
@@ -1064,17 +1173,18 @@ fn http_body(p: &Provider, r: &ChatRequest) -> Value {
         body
     }
 }
-async fn http_chat<R: tauri::Runtime>(
+/// Streams one provider request and reports what came back.
+///
+/// The text is accumulated so a reply that stops at the model's output limit
+/// can be continued instead of losing the work already done.
+async fn stream_once<R: tauri::Runtime>(
     app: &AppHandle<R>,
     p: &Provider,
     r: &ChatRequest,
-) -> Result<(), String> {
-    if p.model.trim().is_empty() {
-        return Err("Choose a model in AI provider settings first".into());
-    }
+    body: &Value,
+) -> Result<(String, bool), String> {
     let anthropic = p.kind == "anthropic";
-    let body = http_body(p, r);
-    let mut response = request(
+    let mut response = send_with_retry(
         p,
         if anthropic {
             "messages"
@@ -1083,21 +1193,9 @@ async fn http_chat<R: tauri::Runtime>(
         } else {
             "chat/completions"
         },
-    )?
-    .json(&body)
-    .send()
-    .await
-    .map_err(|e| {
-        format!(
-            "Could not reach {}: {}",
-            p.name,
-            if e.is_timeout() {
-                "request timed out"
-            } else {
-                "connection failed"
-            }
-        )
-    })?;
+        body,
+    )
+    .await?;
     let limits: serde_json::Map<String, Value> = response
         .headers()
         .iter()
@@ -1110,16 +1208,10 @@ async fn http_chat<R: tauri::Runtime>(
     if !limits.is_empty() {
         emit(app, &r.request_id, "limits", json!(limits));
     }
-    if !response.status().is_success() {
-        return Err(format!(
-            "{} returned HTTP {}. Check your key, model, endpoint, and account limits.",
-            p.name,
-            response.status()
-        ));
-    }
     let mut sse = Sse::default();
     let mut total = 0;
     let mut completed = false;
+    let mut text = String::new();
     let mut billing_usage = json!({});
     while let Some(chunk) = response
         .chunk()
@@ -1133,7 +1225,24 @@ async fn http_chat<R: tauri::Runtime>(
             }
             let value: Value = serde_json::from_str(&data)
                 .map_err(|_| "Provider returned an invalid stream event")?;
-            let (text, usage, done) = stream_event(&value)?;
+            // The reply hit the model's output limit. The text that arrived
+            // with the event is kept so the turn can continue from here.
+            if reached_output_limit(&value) {
+                if let Some(chunk_text) = event_text(&value) {
+                    text.push_str(&chunk_text);
+                    emit(app, &r.request_id, "delta", json!(chunk_text));
+                }
+                if let Some((amount, estimated)) = billing::cost(p, &billing_usage).await {
+                    emit(
+                        app,
+                        &r.request_id,
+                        "cost",
+                        json!({"amount":amount,"currency":"USD","estimated":estimated}),
+                    );
+                }
+                return Ok((text, true));
+            }
+            let (chunk_text, usage, done) = stream_event(&value)?;
             if let Some(reasoning) = reasoning_event(&value) {
                 total += reasoning.len();
                 if total > 4 * 1024 * 1024 {
@@ -1142,12 +1251,13 @@ async fn http_chat<R: tauri::Runtime>(
                 emit(app, &r.request_id, "reasoning", json!(reasoning));
             }
             completed |= done;
-            if let Some(text) = text {
-                total += text.len();
+            if let Some(chunk_text) = chunk_text {
+                total += chunk_text.len();
                 if total > 4 * 1024 * 1024 {
                     return Err("AI reply exceeded the size limit".into());
                 }
-                emit(app, &r.request_id, "delta", json!(text));
+                text.push_str(&chunk_text);
+                emit(app, &r.request_id, "delta", json!(chunk_text));
             }
             billing::record_pricing_context(&mut billing_usage, &value);
             if let Some(usage) = usage {
@@ -1164,10 +1274,68 @@ async fn http_chat<R: tauri::Runtime>(
                     json!({"amount":amount,"currency":"USD","estimated":estimated}),
                 );
             }
-            return Ok(());
+            return Ok((text, false));
         }
     }
+    if completed {
+        return Ok((text, false));
+    }
     Err("AI connection closed before the reply completed. You can retry the message.".into())
+}
+
+/// Builds the follow-up request that continues a reply which stopped at the
+/// model's output limit.
+///
+/// The whole reply so far is sent back so the model continues from the last
+/// word instead of starting over.
+fn continuation_body(p: &Provider, r: &ChatRequest, partial: &str) -> Value {
+    let mut request = r.clone();
+    request.messages.push(Message {
+        role: "assistant".into(),
+        content: partial.to_string(),
+    });
+    request.messages.push(Message {
+        role: "user".into(),
+        content: "Continue exactly where you stopped. Do not repeat what you already wrote and do not restart.".into(),
+    });
+    let mut body = http_body(p, &request);
+    // The continuation still needs room for the rest of the answer.
+    if p.kind == "anthropic" {
+        body["max_tokens"] = json!(16384);
+    }
+    body
+}
+
+async fn http_chat<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    p: &Provider,
+    r: &ChatRequest,
+) -> Result<(), String> {
+    if p.model.trim().is_empty() {
+        return Err("Choose a model in AI provider settings first".into());
+    }
+    let mut body = http_body(p, r);
+    let mut partial = String::new();
+    for attempt in 0..=MAX_CONTINUATIONS {
+        let (text, truncated) = match stream_once(app, p, r, &body).await {
+            Ok(result) => result,
+            Err(error) if error == OUTPUT_LIMIT => (String::new(), true),
+            Err(error) => return Err(error),
+        };
+        // The reply so far is kept so the next round continues from it.
+        partial.push_str(&text);
+        if !truncated {
+            return Ok(());
+        }
+        if attempt == MAX_CONTINUATIONS {
+            return Err(
+                "The reply is longer than the model can return in one go. Devyy continued it as far as it could. Ask for a smaller change to see the rest."
+                    .into(),
+            );
+        }
+        body = continuation_body(p, r, &partial);
+    }
+    Ok(())
 }
 fn cli(p: &Provider) -> Result<tokio::process::Command, String> {
     let executable = p.executable.trim().trim_matches('"');

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Kiro">
+  <rect width="64" height="64" rx="14" fill="#12141c"/>
+  <path d="M32 14a18 18 0 1 0 12.7 30.7L52 54l-6.2 1.4-4.6-4.6A18 18 0 0 0 32 14Z" fill="none" stroke="#8b7cf6" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M26 24v16M38 24v16M26 32h12" stroke="#c8bfff" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

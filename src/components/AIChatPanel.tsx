@@ -23,7 +23,15 @@ import ActionMenu, { ActionMenuItem } from "./ui/ActionMenu";
 import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence } from "motion/react";
 import AIThinking from "./AIThinking";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowUp,
   Check,
@@ -73,11 +81,13 @@ import {
   resolveAIContext,
   mergeAttachments,
   messageAttachments,
+  stableMessageAttachments,
   formatAttachmentLabel,
   MAX_ATTACHMENT_BYTES,
   type AIAttachment,
 } from "../lib/aiContext";
 import AIContextPicker, { AttachmentIcon } from "./AIContextPicker";
+import AIProposals from "./AIProposals";
 import AIModelPicker from "./AIModelPicker";
 import AIWorkspaceAccess from "./AIWorkspaceAccess";
 import AIUsage from "./AIUsage";
@@ -89,7 +99,7 @@ import AIReviewView from "./AIReviewView";
 
 const Reply = lazy(() => import("./AIReply"));
 
-export default function AIChatPanel({
+function AIChatPanel({
   file,
   cwd,
   onSettings,
@@ -156,6 +166,39 @@ export default function AIChatPanel({
     previewRef = useRef<HTMLDivElement>(null);
   const chat = ai.conversations.find((c) => c.id === ai.selected),
     running = !!(chat && ai.active[chat.id]);
+  // Each assistant reply can be reviewed against the files the user attached
+  // to the request before it. Walking the whole conversation for every
+  // message makes the panel slow on long chats, so the lookup is done once.
+  const sourceMessages = useRef<Record<number, AIMessage | undefined>>({});
+  const sourceFiles = useRef(new Map<string, AIAttachment[]>());
+  sourceMessages.current = useMemo(() => {
+    const sources: Record<number, AIMessage | undefined> = {};
+    let last: AIMessage | undefined;
+    for (const [index, message] of (chat?.messages ?? []).entries()) {
+      sources[index] = last;
+      if (message.role === "user") last = message;
+    }
+    return sources;
+  }, [chat?.messages]);
+  sourceFiles.current = useMemo(() => {
+    const files = new Map<string, AIAttachment[]>();
+    for (const message of chat?.messages ?? []) {
+      if (message.role !== "user") continue;
+      files.set(
+        message.id,
+        stableMessageAttachments(message).filter(
+          (item) => item.kind === "file" && !item.truncated,
+        ),
+      );
+    }
+    return files;
+  }, [chat?.messages]);
+  const messageAttachmentsById = useMemo(() => {
+    const attachments = new Map<string, AIAttachment[]>();
+    for (const message of chat?.messages ?? [])
+      attachments.set(message.id, stableMessageAttachments(message));
+    return attachments;
+  }, [chat?.messages]);
   const readyProviders = ai.providers.filter((p) => aiProviderReady(p, ai));
   const chosen =
       chat?.providerId ??
@@ -246,22 +289,29 @@ export default function AIChatPanel({
     if (!chat) return;
     for (const msg of chat.messages) {
       if (!msg.proposals?.length) continue;
+      // Only the newest change opens automatically. Opening every diff from a
+      // large change set floods the editor and makes review harder.
+      const openable = msg.proposals.filter(
+        (proposal) =>
+          proposal.status !== "applied" && proposal.status !== "dismissed",
+      );
+      const latest = openable[openable.length - 1];
       for (const proposal of msg.proposals) {
-        if (!autoReviewed.current.has(proposal.id)) {
-          autoReviewed.current.add(proposal.id);
-          if (
-            proposal.status !== "applied" &&
-            proposal.status !== "dismissed"
-          ) {
-            setAIProposalStatus(proposal.id, "reviewed");
-            onReview(
-              proposal.path,
-              proposal.original,
-              proposal.modified,
-              proposal.create,
-              proposal.id,
-            );
-          }
+        if (autoReviewed.current.has(proposal.id)) continue;
+        autoReviewed.current.add(proposal.id);
+        if (
+          proposal === latest &&
+          proposal.status !== "applied" &&
+          proposal.status !== "dismissed"
+        ) {
+          setAIProposalStatus(proposal.id, "reviewed");
+          onReview(
+            proposal.path,
+            proposal.original,
+            proposal.modified,
+            proposal.create,
+            proposal.id,
+          );
         }
       }
     }
@@ -784,14 +834,11 @@ export default function AIChatPanel({
                 </div>
               ) : (
                 chat.messages.map((message, index) => {
-                  const attachments = messageAttachments(message),
-                    source = [...chat.messages.slice(0, index)]
-                      .reverse()
-                      .find((m) => m.role === "user"),
+                  const attachments =
+                      messageAttachmentsById.get(message.id) ?? [],
+                    source = sourceMessages.current[index],
                     files = source
-                      ? messageAttachments(source).filter(
-                          (item) => item.kind === "file" && !item.truncated,
-                        )
+                      ? (sourceFiles.current.get(source.id) ?? [])
                       : [];
                   return (
                     <article
@@ -873,96 +920,33 @@ export default function AIChatPanel({
                         <p>{message.content}</p>
                       )}
                       {!!message.proposals?.length && (
-                        <section
-                          className="ai-proposals"
-                          aria-label="Proposed changes"
-                        >
-                          <div className="ai-proposals-header">
-                            <span className="ai-proposals-heading">
-                              {message.proposals.length} suggested change
-                              {message.proposals.length > 1 ? "s" : ""}
-                            </span>
-                            {onApproveAll &&
-                              message.proposals.some(
-                                (p) =>
-                                  p.status !== "applied" &&
-                                  p.status !== "dismissed",
-                              ) && (
-                                <button
-                                  type="button"
-                                  className="ai-approve-all-btn"
-                                  title="Approve and apply all proposals"
-                                  onClick={() =>
-                                    void onApproveAll(message.proposals)
-                                  }
-                                >
-                                  Approve all
-                                </button>
-                              )}
-                          </div>
-                          {message.proposals.map((proposal) => (
-                            <div className="ai-proposal" key={proposal.id}>
-                              <div>
-                                <AttachmentIcon
-                                  kind="file"
-                                  path={proposal.path}
-                                  size={14}
-                                />
-                                <strong>{proposal.path}</strong>
-                                <small>
-                                  {proposal.status === "applied"
-                                    ? "Applied to editor"
-                                    : proposal.create
-                                      ? "New file"
-                                      : "Edit"}
-                                </small>
-                              </div>
-                              <footer>
-                                <button
-                                  disabled={proposal.status === "applied"}
-                                  onClick={() => {
-                                    if (proposal.workspace !== cwd) {
-                                      setError(
-                                        "Open this proposal’s workspace before reviewing it.",
-                                      );
-                                      return;
-                                    }
-                                    setAIProposalStatus(
-                                      proposal.id,
-                                      "reviewed",
-                                    );
-                                    onReview(
-                                      proposal.path,
-                                      proposal.original,
-                                      proposal.modified,
-                                      proposal.create,
-                                      proposal.id,
-                                    );
-                                  }}
-                                >
-                                  Review diff
-                                </button>
-                                {!["applied", "dismissed"].includes(
-                                  proposal.status,
-                                ) && (
-                                  <button
-                                    onClick={() =>
-                                      setAIProposalStatus(
-                                        proposal.id,
-                                        "dismissed",
-                                      )
-                                    }
-                                  >
-                                    Dismiss
-                                  </button>
-                                )}
-                                {proposal.status === "dismissed" && (
-                                  <small>Dismissed</small>
-                                )}
-                              </footer>
-                            </div>
-                          ))}
-                        </section>
+                        <AIProposals
+                          proposals={message.proposals}
+                          onReview={(proposal) => {
+                            if (proposal.workspace !== cwd) {
+                              setError(
+                                "Open this proposal’s workspace before reviewing it.",
+                              );
+                              return;
+                            }
+                            setAIProposalStatus(proposal.id, "reviewed");
+                            onReview(
+                              proposal.path,
+                              proposal.original,
+                              proposal.modified,
+                              proposal.create,
+                              proposal.id,
+                            );
+                          }}
+                          onDismiss={(proposal) =>
+                            setAIProposalStatus(proposal.id, "dismissed")
+                          }
+                          onApproveAll={
+                            onApproveAll
+                              ? (all) => void onApproveAll(all)
+                              : undefined
+                          }
+                        />
                       )}
                       {message.error && (
                         <small className="ai-stopped">Response failed</small>
@@ -1400,3 +1384,9 @@ export default function AIChatPanel({
     </div>
   );
 }
+
+/**
+ * The chat panel is memoized so that unrelated workbench changes do not
+ * re-render every message in the conversation.
+ */
+export default memo(AIChatPanel);

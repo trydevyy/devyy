@@ -371,6 +371,10 @@ test("settings catalogs keep their card layouts while responses are pending", as
     ["Language servers", "Loading language servers", 12],
   ] as const) {
     await settings.getByRole("tab", { name: tab, exact: true }).click();
+    if (tab === "Extensions")
+      await settings
+        .getByText("Manage extensions and browse Open VSX", { exact: true })
+        .click();
     const skeleton = settings.getByRole("status", { name: status });
     await expect(skeleton).toBeVisible();
     await expect(skeleton.locator(".skeleton-card")).toHaveCount(count);
@@ -409,6 +413,9 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
     name: "Preferences",
     exact: true,
   });
+  await settings
+    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .click();
   await expect(settings).toContainText("Fixture language");
   await settings.getByRole("button", { name: "Install", exact: true }).click();
   await expect(
@@ -447,6 +454,9 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
   );
   await expect(page.locator("html")).toHaveCSS("--syntax-keyword", "#ff3355");
   await settings.getByRole("tab", { name: "Extensions", exact: true }).click();
+  await settings
+    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .click();
   await settings.getByRole("tab", { name: "Installed 1", exact: true }).click();
   await settings.getByRole("button", { name: "Disable", exact: true }).click();
   await expect(settings).toContainText("Disabled");

@@ -1,3 +1,18 @@
+// Copyright (C) 2026 Devyy contributors
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 import {
   Check,
   ChevronDown,
@@ -6,7 +21,10 @@ import {
   LoaderCircle,
   Terminal,
   Minus,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
+import { memo, useState } from "react";
 import type { AITool } from "../lib/ai";
 
 const names: Record<string, string> = {
@@ -30,7 +48,7 @@ const names: Record<string, string> = {
   qa_check: "Run checks",
 };
 
-export default function AIThinking({
+function AIThinking({
   text = "",
   tools = [],
   active = false,
@@ -43,19 +61,16 @@ export default function AIThinking({
   startedAt?: number;
   finishedAt?: number;
 }) {
-  const current = tools.find((tool) => tool.status === "running");
   const count = tools.length;
+  // The activity list stays open while the agent works, but the user can
+  // still collapse it. Tracking the state keeps it from snapping back open.
+  const [expanded, setExpanded] = useState(true);
   const duration =
     startedAt !== undefined && finishedAt !== undefined
       ? Math.max(1, Math.round((finishedAt - startedAt) / 1000))
       : undefined;
-  const label = active
-    ? current
-      ? (names[current.name] ?? current.name.replaceAll("_", " "))
-      : text
-        ? "Thinking"
-        : "Working"
-    : "Agent activity";
+
+  const label = active ? "Working" : "Agent activity";
   const icon = active ? (
     <LoaderCircle size={13} className="spinning" />
   ) : tools.length ? (
@@ -72,10 +87,16 @@ export default function AIThinking({
     ) : null;
   }
   return (
-    <details className="agent-activity" open>
+    <details
+      className="agent-activity"
+      open={expanded}
+      onToggle={(event) =>
+        setExpanded((event.currentTarget as HTMLDetailsElement).open)
+      }
+    >
       <summary className="agent-activity-label">
         {icon}
-        <span>{label}</span>
+        <span className="agent-activity-title">{label}</span>
         <small className="agent-activity-meta">
           {[
             count ? `${count} ${count === 1 ? "action" : "actions"}` : "",
@@ -89,7 +110,15 @@ export default function AIThinking({
       {text.trim() && (
         <div className="agent-reasoning">
           <strong>Thinking</strong>
-          <p>{text.trim()}</p>
+          <p>
+            {(text.trim().match(/\s+|\S+/gu) ?? []).map((part, index) =>
+              /^\s+$/u.test(part) ? (
+                part
+              ) : (
+                <ReasoningWord key={index} text={part} active={active} />
+              ),
+            )}
+          </p>
         </div>
       )}
       {tools.length > 0 && (
@@ -118,6 +147,7 @@ export default function AIThinking({
                     {tool.detail || tool.path}
                   </small>
                 )}
+                {tool.output && <CommandOutput output={tool.output} />}
               </span>
             </li>
           ))}
@@ -126,3 +156,36 @@ export default function AIThinking({
     </details>
   );
 }
+
+function ReasoningWord({ text, active }: { text: string; active: boolean }) {
+  const [reveal] = useState(active);
+  return <span className={reveal ? "ai-stream-word" : undefined}>{text}</span>;
+}
+
+function CommandOutput({ output }: { output: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const lines = output.trimEnd().split("\n");
+  return (
+    <div className="agent-command-output">
+      <header>
+        <Terminal size={12} /> Command output
+        <button
+          type="button"
+          className="icon-button"
+          aria-expanded={expanded}
+          aria-label={
+            expanded ? "Collapse command output" : "Expand command output"
+          }
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+        </button>
+      </header>
+      <pre tabIndex={0} aria-label="Recent command output">
+        {(expanded ? lines : lines.slice(-4)).join("\n")}
+      </pre>
+    </div>
+  );
+}
+
+export default memo(AIThinking);

@@ -55,9 +55,9 @@ import EditorPreview from "./EditorPreview";
 import About from "./About";
 import Credits from "./Credits";
 import ExtensionManager from "./ExtensionManager";
-import ExtensionConfiguration, {
+import ExtensionSettings, {
   matchingExtensionSettings,
-} from "./ExtensionConfiguration";
+} from "./ExtensionSettings";
 import LanguageServers from "./LanguageServers";
 import SettingsImport from "./SettingsImport";
 import DefaultApplications from "./DefaultApplications";
@@ -98,7 +98,10 @@ const navigationGroups = [
     ids: ["appearance", "themes", "layout", "accessibility"],
   },
   { label: "Editing", ids: ["editor", "files", "keyboard", "terminal"] },
-  { label: "Tools", ids: ["extensions", "ai", "ai-chat", "languages", "git"] },
+  {
+    label: "Tools",
+    ids: ["extensions", "ai", "ai-chat", "languages", "git"],
+  },
   {
     label: "Devyy",
     ids: ["account", "applications", "setup", "credits", "about"],
@@ -141,6 +144,7 @@ export default function Preferences({
     opacity: { duration: instant ? 0 : 0.18, ease: "easeOut" },
   } as const;
   const [query, setQuery] = useState(initialQuery);
+  const [extensionManagerOpen, setExtensionManagerOpen] = useState(false);
   useEffect(() => {
     if (present) setQuery(initialQuery);
   }, [initialQuery, present]);
@@ -151,6 +155,9 @@ export default function Preferences({
     scrollRef = useRef<HTMLDivElement>(null);
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean),
     searching = terms.length > 0;
+  const extensionMatches = searching
+    ? matchingExtensionSettings(installed, query).length
+    : 0;
   const matches = controls.filter((c) => {
     return searching
       ? terms.every((t) =>
@@ -483,7 +490,7 @@ export default function Preferences({
             <p aria-live="polite">
               {matches.length +
                 keys.length +
-                matchingExtensionSettings(installed, query).length +
+                extensionMatches +
                 (native &&
                 "hardware acceleration gpu graphics rendering".includes(
                   query.trim().toLowerCase(),
@@ -533,8 +540,28 @@ export default function Preferences({
               {!searching && category === "about" ? (
                 <About onInstallUpdate={onInstallUpdate} />
               ) : null}
-              {searching && <ExtensionConfiguration query={query} />}
-              {!searching && category === "extensions" && <ExtensionManager />}
+              {searching && extensionMatches > 0 && (
+                <ExtensionSettings query={query} />
+              )}
+              {!searching && category === "extensions" && (
+                <>
+                  <ExtensionSettings />
+                  <details
+                    className="extension-settings-group"
+                    open={extensionManagerOpen}
+                  >
+                    <summary
+                      onClick={(event) => {
+                        event.preventDefault();
+                        setExtensionManagerOpen((open) => !open);
+                      }}
+                    >
+                      Manage extensions and browse Open VSX
+                    </summary>
+                    {extensionManagerOpen && <ExtensionManager />}
+                  </details>
+                </>
+              )}
               {!searching && category === "languages" && (
                 <StoreBrowser configured={<LanguageServers />} />
               )}
@@ -803,7 +830,7 @@ export default function Preferences({
               {searching &&
                 !matches.length &&
                 !keys.length &&
-                !matchingExtensionSettings(installed, query).length && (
+                !extensionMatches && (
                   <div className="settings-empty">
                     <Search size={25} />
                     <strong>No matching settings</strong>

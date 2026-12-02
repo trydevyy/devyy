@@ -5,7 +5,7 @@ use russh::{
     ChannelMsg,
 };
 use russh_sftp::{client::SftpSession, protocol::OpenFlags};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -26,6 +26,152 @@ pub struct Credentials {
     pub identity_file: Option<PathBuf>,
     pub passphrase: Option<String>,
     pub fingerprint: Option<String>,
+}
+
+/// How Devyy can authenticate against a host without asking the user anything.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SshAuthMethod {
+    /// A private key file is available and is not protected by a passphrase.
+    Key,
+    /// A private key file is available but needs a passphrase to be unlocked.
+    EncryptedKey,
+    /// An SSH agent is reachable and holds at least one identity.
+    Agent,
+    /// No credential is available. The user has to provide a password.
+    Password,
+}
+
+/// What the desktop app can offer when signing in to a host.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshAuthOptions {
+    pub host: String,
+    pub user: String,
+    pub ssh_port: u16,
+    /// The method Devyy will try first.
+    pub preferred: SshAuthMethod,
+    /// Every method the user may pick from.
+    pub available: Vec<SshAuthMethod>,
+    /// The key Devyy would use, when one is available.
+    pub identity_file: Option<String>,
+    /// Whether that key is protected by a passphrase.
+    pub key_encrypted: bool,
+    /// Whether an SSH agent is reachable.
+    pub agent_available: bool,
+    /// How many identities the agent holds.
+    pub agent_identities: usize,
+    /// A short sentence explaining the preferred method to the user.
+    pub summary: String,
+}
+
+fn default_key_paths() -> Vec<PathBuf> {
+    let home = std::env::home_dir().unwrap_or_default().join(".ssh");
+    ["id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk"]
+        .iter()
+        .map(|name| home.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Whether a private key needs a passphrase before it can be used.
+fn key_is_encrypted(path: &Path) -> bool {
+    match keys::load_secret_key(path, None) {
+        Err(keys::Error::KeyIsEncrypted) => true,
+        _ => false,
+    }
+}
+
+/// The number of identities an SSH agent is holding, if one is reachable.
+async fn agent_identity_count() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        use russh::keys::agent::client::AgentClient;
+        let mut agent = AgentClient::connect_env().await.ok()?;
+        let identities = agent.request_identities().await.ok()?;
+        Some(identities.len())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Describes how Devyy can sign in to a host so the UI can explain the next
+/// step instead of asking for a password that is not needed.
+#[tauri::command]
+pub async fn ssh_auth_options(
+    host: String,
+    user: String,
+    ssh_port: Option<u16>,
+    identity_file: Option<String>,
+) -> Result<SshAuthOptions> {
+    let ssh_port = ssh_port.unwrap_or(22);
+    let chosen = identity_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let key = match chosen.clone() {
+        Some(path) => path.is_file().then_some(path),
+        None => default_key_paths().into_iter().next(),
+    };
+    let key_encrypted = key.as_deref().is_some_and(key_is_encrypted);
+    let agent_identities = agent_identity_count().await.unwrap_or(0);
+    let agent_available = agent_identities > 0;
+
+    let mut available = Vec::new();
+    if key.is_some() {
+        available.push(SshAuthMethod::Key);
+        if key_encrypted {
+            available.push(SshAuthMethod::EncryptedKey);
+        }
+    }
+    if agent_available {
+        available.push(SshAuthMethod::Agent);
+    }
+    available.push(SshAuthMethod::Password);
+
+    // An agent is the smoothest path because it never needs a passphrase.
+    // Otherwise prefer an unencrypted key, then an encrypted key, and only
+    // ask for a password when nothing else can be used.
+    let preferred = if agent_available {
+        SshAuthMethod::Agent
+    } else if key_encrypted {
+        SshAuthMethod::EncryptedKey
+    } else if key.is_some() {
+        SshAuthMethod::Key
+    } else {
+        SshAuthMethod::Password
+    };
+
+    let summary = match preferred {
+        SshAuthMethod::Agent => {
+            "Devyy will use your SSH agent. No password or passphrase is needed.".into()
+        }
+        SshAuthMethod::Key => {
+            "Devyy will sign in with your private key. No password or passphrase is needed.".into()
+        }
+        SshAuthMethod::EncryptedKey => {
+            "Your private key is protected by a passphrase. Enter it once to unlock the key.".into()
+        }
+        SshAuthMethod::Password => {
+            "No private key was found. Enter the account password to sign in.".into()
+        }
+    };
+
+    Ok(SshAuthOptions {
+        host,
+        user,
+        ssh_port,
+        preferred,
+        available,
+        identity_file: key.map(|path| path.to_string_lossy().into_owned()),
+        key_encrypted,
+        agent_available,
+        agent_identities,
+        summary,
+    })
 }
 
 pub(crate) struct HostCheck {
@@ -82,7 +228,7 @@ pub(crate) async fn connect(options: Credentials) -> Result<client::Handle<HostC
     let handler = HostCheck {
         host: options.host.clone(),
         port: options.ssh_port,
-        approval: options.fingerprint,
+        approval: options.fingerprint.clone(),
         notice: notice.clone(),
     };
     let connection = async {
@@ -98,53 +244,7 @@ pub(crate) async fn connect(options: Credentials) -> Result<client::Handle<HostC
                             format!("Could not connect to {}: {error}", options.host)
                         })
                 })?;
-        let authenticated =
-            if let Some(password) = options.password.filter(|value| !value.is_empty()) {
-                session
-                    .authenticate_password(&options.user, password)
-                    .await
-                    .map_err(message)?
-                    .success()
-            } else {
-                let hash = session
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(message)?
-                    .flatten();
-                let paths = if let Some(path) = options.identity_file {
-                    vec![path]
-                } else {
-                    let home = std::env::home_dir().unwrap_or_default().join(".ssh");
-                    ["id_ed25519", "id_ecdsa", "id_rsa"]
-                        .iter()
-                        .map(|name| home.join(name))
-                        .filter(|path| path.is_file())
-                        .collect()
-                };
-                let mut accepted = false;
-                for path in paths {
-                    let key = match keys::load_secret_key(&path, options.passphrase.as_deref()) {
-                        Ok(key) => key,
-                        Err(error) if options.passphrase.is_some() => {
-                            return Err(format!("Could not unlock the SSH key: {error}"))
-                        }
-                        Err(_) => continue,
-                    };
-                    if session
-                        .authenticate_publickey(
-                            &options.user,
-                            PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                        )
-                        .await
-                        .map_err(message)?
-                        .success()
-                    {
-                        accepted = true;
-                        break;
-                    }
-                }
-                accepted
-            };
+        let authenticated = authenticate(&mut session, &options).await?;
         if !authenticated {
             return Err(
                 "SSH_AUTH:Sign-in failed. Check the username, password, or private key.".into(),
@@ -161,11 +261,129 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Tries every credential the user supplied and reports which one worked.
+///
+/// The order mirrors what a person expects: an explicit password first, then
+/// the SSH agent, then the private key on disk. The agent is preferred over a
+/// key file because it never needs a passphrase.
+async fn authenticate(
+    session: &mut client::Handle<HostCheck>,
+    options: &Credentials,
+) -> Result<bool> {
+    if let Some(password) = options.password.clone().filter(|value| !value.is_empty()) {
+        return Ok(session
+            .authenticate_password(&options.user, password)
+            .await
+            .map_err(message)?
+            .success());
+    }
+
+    let hash = session
+        .best_supported_rsa_hash()
+        .await
+        .map_err(message)?
+        .flatten();
+
+    // An SSH agent already holds unlocked keys, so no passphrase is needed.
+    if agent_identity_count().await.unwrap_or(0) > 0 {
+        if let Ok(accepted) = authenticate_with_agent(session, options).await {
+            if accepted {
+                return Ok(true);
+            }
+        }
+    }
+
+    let paths = if let Some(path) = options.identity_file.clone() {
+        vec![path]
+    } else {
+        default_key_paths()
+    };
+    let mut encrypted = false;
+    for path in paths {
+        let key = match keys::load_secret_key(&path, options.passphrase.as_deref()) {
+            Ok(key) => key,
+            Err(keys::Error::KeyIsEncrypted) => {
+                encrypted = true;
+                continue;
+            }
+            Err(error) if options.passphrase.is_some() => {
+                return Err(format!("Could not unlock the SSH key: {error}"))
+            }
+            Err(_) => continue,
+        };
+        if session
+            .authenticate_publickey(
+                &options.user,
+                PrivateKeyWithHashAlg::new(Arc::new(key), hash),
+            )
+            .await
+            .map_err(message)?
+            .success()
+        {
+            return Ok(true);
+        }
+    }
+    if encrypted && options.passphrase.is_none() {
+        return Err(
+            "SSH_AUTH:Your private key is protected by a passphrase. Enter the passphrase to unlock it."
+                .into(),
+        );
+    }
+    Ok(false)
+}
+
+/// Signs in with an identity held by the SSH agent.
+#[cfg(unix)]
+async fn authenticate_with_agent(
+    session: &mut client::Handle<HostCheck>,
+    options: &Credentials,
+) -> Result<bool> {
+    use russh::keys::agent::client::AgentClient;
+    let mut agent = match AgentClient::connect_env().await {
+        Ok(agent) => agent,
+        Err(_) => return Ok(false),
+    };
+    let identities = match agent.request_identities().await {
+        Ok(identities) => identities,
+        Err(_) => return Ok(false),
+    };
+    let hash = session
+        .best_supported_rsa_hash()
+        .await
+        .map_err(message)?
+        .flatten();
+    for identity in identities {
+        let key = match &identity {
+            russh::keys::agent::AgentIdentity::PublicKey { key, .. } => key.clone(),
+            russh::keys::agent::AgentIdentity::Certificate { certificate, .. } => {
+                russh::keys::PublicKey::new(certificate.public_key().clone(), "")
+            }
+        };
+        let result = session
+            .authenticate_publickey_with(&options.user, key, hash, &mut agent)
+            .await;
+        if let Ok(result) = result {
+            if result.success() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(unix))]
+async fn authenticate_with_agent(
+    _session: &mut client::Handle<HostCheck>,
+    _options: &Credentials,
+) -> Result<bool> {
+    Ok(false)
+}
+
 pub(crate) struct SshWorkspace {
     pub session: client::Handle<HostCheck>,
     files: SftpSession,
     folder: String,
-    label: String,
+    pub label: String,
 }
 
 static WORKSPACES: Mutex<Vec<(PathBuf, Arc<SshWorkspace>)>> = Mutex::new(Vec::new());
@@ -546,8 +764,13 @@ impl SshWorkspace {
             .unwrap_or_default()
     }
 
-    pub fn run_blocking(&self, script: &str) -> Result<std::process::Output> {
-        let (code, stdout, stderr) = tauri::async_runtime::block_on(self.run("", script))?;
+    pub fn run_blocking(
+        &self,
+        script: &str,
+        report: impl FnMut(String),
+    ) -> Result<std::process::Output> {
+        let (code, stdout, stderr) =
+            tauri::async_runtime::block_on(self.run_with_output("", script, report))?;
         #[cfg(unix)]
         use std::os::unix::process::ExitStatusExt;
         #[cfg(windows)]
@@ -571,6 +794,15 @@ impl SshWorkspace {
     }
 
     pub async fn run(&self, cwd: &str, script: &str) -> Result<(u32, Vec<u8>, Vec<u8>)> {
+        self.run_with_output(cwd, script, |_| {}).await
+    }
+
+    async fn run_with_output(
+        &self,
+        cwd: &str,
+        script: &str,
+        mut report: impl FnMut(String),
+    ) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         if !cwd.is_empty() {
             self.checked(cwd).await?;
         }
@@ -582,6 +814,17 @@ impl SshWorkspace {
         channel.eof().await.map_err(message)?;
         let result = tokio::time::timeout(Duration::from_secs(30), async {
             let (mut exit, mut stdout, mut stderr) = (None, Vec::new(), Vec::new());
+            fn report_tail(stdout: &[u8], stderr: &[u8], report: &mut impl FnMut(String)) {
+                let out = String::from_utf8_lossy(&stdout[stdout.len().saturating_sub(2048)..]);
+                let err = String::from_utf8_lossy(&stderr[stderr.len().saturating_sub(2048)..]);
+                if err.is_empty() {
+                    report(out.into_owned());
+                } else {
+                    report(format!("{out}\n{err}"));
+                }
+            }
+            let mut last_size = 0;
+            let mut next_report = std::time::Instant::now();
             while let Some(msg) = channel.wait().await {
                 match msg {
                     ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
@@ -592,6 +835,15 @@ impl SshWorkspace {
                 if stdout.len() + stderr.len() > 16 * 1024 * 1024 {
                     return Err("Remote command output exceeded 16 MiB.".into());
                 }
+                let size = stdout.len() + stderr.len();
+                if size != last_size && std::time::Instant::now() >= next_report {
+                    report_tail(&stdout, &stderr, &mut report);
+                    last_size = size;
+                    next_report = std::time::Instant::now() + Duration::from_millis(240);
+                }
+            }
+            if stdout.len() + stderr.len() != last_size {
+                report_tail(&stdout, &stderr, &mut report);
             }
             Ok((
                 exit.ok_or("The SSH command did not return an exit status.")?,
@@ -607,4 +859,41 @@ impl SshWorkspace {
 
 pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace(char::from(39), "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn default_keys_are_only_the_ones_that_exist() {
+        let keys = default_key_paths();
+        assert!(keys.iter().all(|path| path.is_file()));
+        assert!(keys
+            .iter()
+            .all(|path| path.parent().is_some_and(|parent| parent.ends_with(".ssh"))));
+    }
+
+    #[test]
+    fn an_encrypted_key_is_reported_as_encrypted() {
+        let base = std::env::temp_dir().join(format!("devyy-ssh-key-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("id_ed25519");
+        // An OpenSSH key protected by the passphrase "test".
+        fs::write(
+            &path,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jYmMAAAAGYmNyeXB0AAAAGAAAABDLGyfA39\nJ2FcJygtYqi5ISAAAAEAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIN+Wjn4+4Fcvl2Jl\nKpggT+wCRxpSvtqqpVrQrKN1/A22AAAAkOHDLnYZvYS6H9Q3S3Nk4ri3R2jAZlQlBbUos5\nFkHpYgNw65KCWCTXtP7ye2czMC3zjn2r98pJLobsLYQgRiHIv/CUdAdsqbvMPECB+wl/UQ\ne+JpiSq66Z6GIt0801skPh20jxOO3F52SoX1IeO5D5PXfZrfSZlw6S8c7bwyp2FHxDewRx\n7/wNsnDM0T7nLv/Q==\n-----END OPENSSH PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        assert!(key_is_encrypted(&path));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_missing_key_is_not_reported_as_encrypted() {
+        assert!(!key_is_encrypted(Path::new(
+            "/devyy/does-not-exist/id_ed25519"
+        )));
+    }
 }

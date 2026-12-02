@@ -1,3 +1,18 @@
+// Copyright (C) 2026 Devyy contributors
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 import { AnimatePresence } from "motion/react";
 import {
   NativeModal,
@@ -5,17 +20,22 @@ import {
   ModalActions,
   ModalBody,
 } from "./ui/ModalSurface";
+import AddDialog from "./ui/AddDialog";
 import Empty from "./Empty";
-import { requestId as newRequestId } from "../lib/requestId";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Check,
   FolderOpen,
+  KeyRound,
+  Lock,
   Plus,
   Radio,
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
+  UserRound,
   X,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -25,67 +45,45 @@ import ActionMenu, { ActionMenuItem } from "./ui/ActionMenu";
 import DisclosureSummary from "./ui/DisclosureSummary";
 import { DialogToastHost, showError } from "./ui/ErrorToast";
 import { toast } from "sonner";
+import {
+  clearSshSessionAuth,
+  registerRemoteOpenHandler,
+  removeSshServer,
+  setSshServers,
+  sshRemoteFolder,
+  sshServers,
+  sshSessionAuth,
+  setSshSessionAuth,
+  subscribeSshServers,
+  updateSshServer,
+  type SshAction,
+  type SshAuth,
+  type SshAuthMethod,
+  type SshAuthOptions,
+  type SshServer,
+} from "../lib/ssh";
+import { requestId } from "../lib/requestId";
 
-interface SshServer {
-  id: string;
-  label: string;
-  host: string;
-  user: string;
-  sshPort: number;
-  localPort: number;
-  remotePort: number;
-  remotePath: string;
-  identityFile?: string;
-}
 interface Connection {
   id: string;
   kind: string;
   label: string;
   localPort: number;
 }
-interface Auth {
-  password?: string;
-  passphrase?: string;
-  fingerprint?: string;
-}
-type Action = "open" | "tunnel";
-const storageKey = "devyy.ssh.servers";
-const sessionAuth = new Map<string, Auth>();
 
-function loadServers(): SshServer[] {
-  try {
-    const rows = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-    return Array.isArray(rows)
-      ? rows
-          .filter((row) => row && typeof row.host === "string")
-          .map(
-            ({
-              id,
-              label,
-              host,
-              user,
-              sshPort,
-              localPort,
-              remotePort,
-              remotePath,
-              identityFile,
-            }) => ({
-              id,
-              label,
-              host,
-              user,
-              sshPort,
-              localPort,
-              remotePort,
-              remotePath,
-              identityFile,
-            }),
-          )
-      : [];
-  } catch {
-    return [];
-  }
-}
+const methodLabels: Record<SshAuthMethod, string> = {
+  key: "Private key",
+  encryptedKey: "Private key with passphrase",
+  agent: "SSH agent",
+  password: "Password",
+};
+
+const methodIcons: Record<SshAuthMethod, typeof KeyRound> = {
+  key: KeyRound,
+  encryptedKey: Lock,
+  agent: ShieldCheck,
+  password: UserRound,
+};
 
 export default function RemoteExplorer({
   onOpenFolder,
@@ -101,18 +99,22 @@ export default function RemoteExplorer({
   onDisconnect: () => Promise<boolean>;
 }) {
   const confirm = useConfirm();
-  const [servers, setServers] = useState(loadServers);
+  const [servers, setServers] = useState<SshServer[]>(sshServers);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<{
     server?: SshServer;
-    action?: Action;
+    action?: SshAction;
   }>();
   const [keyPath, setKeyPath] = useState("");
+  const [method, setMethod] = useState<SshAuthMethod>("key");
+  // Tracks whether the user chose the sign-in method by hand.
+  const methodPicked = useRef(false);
+  const [authOptions, setAuthOptions] = useState<SshAuthOptions>();
   const [trust, setTrust] = useState<{
     server: SshServer;
-    action: Action;
-    auth: Auth;
+    action: SshAction;
+    auth: SshAuth;
     fingerprint: string;
   }>();
   const [busy, setBusy] = useState<string>();
@@ -126,7 +128,7 @@ export default function RemoteExplorer({
   }
   useEffect(() => {
     if (!native) return;
-    localStorage.setItem(storageKey, JSON.stringify(loadServers()));
+    setServers(sshServers());
     let disposed = false;
     let unlisten: (() => void) | undefined;
     refresh();
@@ -136,20 +138,58 @@ export default function RemoteExplorer({
         else unlisten = stop;
       })
       .catch(showError);
+    const unsubscribe = subscribeSshServers(() => setServers(sshServers()));
     return () => {
       disposed = true;
       unlisten?.();
+      unsubscribe();
     };
   }, []);
 
   function persist(next: SshServer[]) {
-    if (native) localStorage.setItem(storageKey, JSON.stringify(next));
+    setSshServers(next);
     setServers(next);
   }
 
-  function startEdit(server?: SshServer, action?: Action) {
+  function startEdit(server?: SshServer, action?: SshAction) {
     setKeyPath(server?.identityFile ?? "");
     setEditor({ server, action });
+    setMethod("key");
+    methodPicked.current = false;
+    void detectAuth(server);
+  }
+
+  /** Asks the desktop app how it can sign in, so the dialog can explain it. */
+  async function detectAuth(server?: SshServer) {
+    if (!native) {
+      setAuthOptions(undefined);
+      return;
+    }
+    const form = document.getElementById("devyy-add-dialog-form");
+    const field = (name: string) => {
+      const input = form?.querySelector<HTMLInputElement>(`[name="${name}"]`);
+      return input?.value.trim() ?? "";
+    };
+    const host = field("host") || server?.host || "";
+    const user = field("user") || server?.user || "";
+    if (!host || !user) {
+      setAuthOptions(undefined);
+      return;
+    }
+    try {
+      const options = await invoke<SshAuthOptions>("ssh_auth_options", {
+        host,
+        user,
+        sshPort: Number(field("sshPort")) || server?.sshPort || 22,
+        identityFile: keyPath || server?.identityFile || null,
+      });
+      // A method the user picked by hand is kept.
+      if (!methodPicked.current) setMethod(options.preferred);
+      setAuthOptions(options);
+      if (!server && options.identityFile) setKeyPath(options.identityFile);
+    } catch {
+      setAuthOptions(undefined);
+    }
   }
 
   function tunnelFor(server: SshServer) {
@@ -163,8 +203,8 @@ export default function RemoteExplorer({
 
   async function connect(
     server: SshServer,
-    action: Action,
-    auth: Auth = sessionAuth.get(server.id) ?? {},
+    action: SshAction,
+    auth: SshAuth = sshSessionAuth(server.id),
   ) {
     if (!native) {
       showError("Open the desktop app to connect to SSH.");
@@ -182,7 +222,7 @@ export default function RemoteExplorer({
       if (action === "open") {
         const path = await invoke<string>("ssh_open_workspace", {
           options,
-          remotePath: server.remotePath,
+          remotePath: sshRemoteFolder(server),
           label: server.label,
         });
         if (!(await onOpenFolder(path, server.label, server.id))) {
@@ -207,7 +247,7 @@ export default function RemoteExplorer({
         }
         refresh();
       }
-      sessionAuth.set(server.id, {
+      setSshSessionAuth(server.id, {
         password: auth.password,
         passphrase: auth.passphrase,
       });
@@ -225,8 +265,17 @@ export default function RemoteExplorer({
         });
       } else if (error.startsWith("SSH_AUTH:")) {
         setTrust(undefined);
-        if (editor?.action) showError(error.slice("SSH_AUTH:".length));
-        else startEdit(server, action);
+        const detail = error.slice("SSH_AUTH:".length);
+        if (editor?.action) {
+          // The dialog is already open. The user can pick another method and
+          // try again without retyping the host.
+          showError(detail);
+        } else {
+          // The saved credentials did not work. Reopen the sign-in dialog so
+          // the user can adjust the method instead of guessing.
+          startEdit(server, action);
+          showError(detail);
+        }
       } else {
         showError(cause);
       }
@@ -234,6 +283,25 @@ export default function RemoteExplorer({
       setBusy(undefined);
     }
   }
+
+  // The workbench opens remote workspaces from the folder history and from the
+  // explorer context menu. Both go through this handler so the saved
+  // credentials stay in one place.
+  const connectRef = useRef(connect);
+  connectRef.current = connect;
+  useEffect(
+    () =>
+      registerRemoteOpenHandler(async ({ serverId, remotePath }) => {
+        const server = sshServers().find((entry) => entry.id === serverId);
+        if (!server) return false;
+        const target = remotePath ? { ...server, remotePath } : server;
+        if (remotePath && remotePath !== server.remotePath)
+          updateSshServer(serverId, { remotePath });
+        await connectRef.current(target, "open");
+        return true;
+      }),
+    [],
+  );
 
   async function toggleWorkspace(server: SshServer) {
     if (activeServerId !== server.id) {
@@ -264,8 +332,7 @@ export default function RemoteExplorer({
       if (activeServerId === server.id && !(await onDisconnect())) return;
       const tunnel = tunnelFor(server);
       if (tunnel) await invoke("remote_stop", { id: tunnel.id });
-      sessionAuth.delete(server.id);
-      persist(servers.filter((item) => item.id !== server.id));
+      removeSshServer(server.id);
     } catch (cause) {
       showError(cause);
     } finally {
@@ -273,14 +340,13 @@ export default function RemoteExplorer({
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function submit(form: HTMLFormElement) {
     if (!editor) return;
-    const values = new FormData(event.currentTarget);
+    const values = new FormData(form);
     const text = (key: string) => String(values.get(key) ?? "").trim();
     const previous = editor.server;
     const server: SshServer = {
-      id: previous?.id ?? newRequestId(),
+      id: previous?.id ?? requestId(),
       label: text("label") || `${text("user")}@${text("host")}`,
       host: text("host"),
       user: text("user"),
@@ -305,7 +371,7 @@ export default function RemoteExplorer({
       showError("Enter the hostname and SSH username.");
       return;
     }
-    sessionAuth.delete(server.id);
+    clearSshSessionAuth(server.id);
     persist(
       previous
         ? servers.map((item) => (item.id === server.id ? server : item))
@@ -319,6 +385,10 @@ export default function RemoteExplorer({
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  const signingIn = !!editor?.action;
+  const showPasswordField =
+    signingIn && (method === "password" || !authOptions);
+  const showPassphraseField = signingIn && method === "encryptedKey";
   return (
     <section className="ssh-explorer" aria-label="SSH servers">
       {!!servers.length && (
@@ -395,6 +465,12 @@ export default function RemoteExplorer({
                   </ActionMenuItem>
                   <ActionMenuItem
                     disabled={!!busy}
+                    onClick={() => startEdit(server, "open")}
+                  >
+                    <KeyRound size={13} /> Sign in
+                  </ActionMenuItem>
+                  <ActionMenuItem
+                    disabled={!!busy}
                     onClick={() => void connect(server, "tunnel")}
                   >
                     <Radio size={13} />{" "}
@@ -419,189 +495,232 @@ export default function RemoteExplorer({
           })}
         </ul>
       )}
-      {createPortal(
-        <AnimatePresence>
-          {editor && (
-            <NativeModal
-              className="devyy-modal-form compact-dialog compact-dialog-form"
-              aria-labelledby="ssh-dialog-title"
-              onCancel={(event) => {
-                event.preventDefault();
-                if (!busy) setEditor(undefined);
-              }}
-            >
-              <form onSubmit={submit}>
-                <ModalHeader
-                  id="ssh-dialog-title"
-                  title={
-                    editor.action
-                      ? "Sign in to SSH"
-                      : editor.server
-                        ? "Edit SSH server"
-                        : "Add SSH server"
-                  }
-                  icon={<Server size={17} />}
-                  busy={!!busy}
-                  onClose={() => setEditor(undefined)}
-                />
-                <ModalBody className="compact-dialog-content">
-                  {editor.action ? (
-                    <>
-                      <p>
-                        {editor.server?.user}@{editor.server?.host}
-                      </p>
-                      <div className="devyy-modal-fields">
-                        <label>
-                          Server password
-                          <input
-                            autoFocus
-                            type="password"
-                            name="password"
-                            autoComplete="off"
-                          />
-                        </label>
-                        <label>
-                          Key passphrase
-                          <input
-                            type="password"
-                            name="passphrase"
-                            autoComplete="off"
-                          />
-                        </label>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="devyy-modal-fields">
-                      <label>
-                        Host
-                        <input
-                          name="host"
-                          autoFocus
-                          required
-                          defaultValue={editor.server?.host}
-                          placeholder="server.example.com"
-                        />
-                      </label>
-                      <label>
-                        Username
-                        <input
-                          name="user"
-                          required
-                          defaultValue={editor.server?.user}
-                        />
-                      </label>
-                      <label>
-                        Project folder
-                        <input
-                          name="folder"
-                          defaultValue={editor.server?.remotePath ?? "~"}
-                        />
-                      </label>
-                      <label>
-                        SSH port
-                        <input
-                          name="sshPort"
-                          type="number"
-                          min={1}
-                          max={65535}
-                          defaultValue={editor.server?.sshPort ?? 22}
-                          required
-                        />
-                      </label>
-                      <label>
-                        Display name
-                        <input
-                          name="label"
-                          defaultValue={editor.server?.label}
-                          placeholder="Optional"
-                        />
-                      </label>
-                    </div>
-                  )}
-                  <div className="ssh-key-setting">
-                    <span title={keyPath}>
-                      {keyPath
-                        ? keyPath.replace(/.*[/\\]/, "")
-                        : "Default SSH keys"}
+      <AddDialog
+        open={!!editor}
+        title={
+          editor?.action
+            ? "Sign in to SSH"
+            : editor?.server
+              ? "Edit SSH server"
+              : "Add SSH server"
+        }
+        description={
+          editor?.action
+            ? `${editor.server?.user}@${editor.server?.host}`
+            : "Connect to a server over SSH. Devyy remembers the target and the folder it opens."
+        }
+        icon={<Server size={17} />}
+        toastHost="ssh-form"
+        busy={!!busy}
+        onClose={() => setEditor(undefined)}
+        onSubmit={(form) => submit(form)}
+        submitLabel={editor?.action ? "Connect" : "Save server"}
+      >
+        {editor && (
+          <>
+            {editor.action ? (
+              <>
+                {authOptions && (
+                  <div className="ssh-auth-summary">
+                    <span className="devyy-dialog-section-label">
+                      How should Devyy sign in?
                     </span>
-                    <button
-                      type="button"
-                      className="setting-action"
-                      onClick={() =>
-                        void open({
-                          title: "Choose a private SSH key",
-                          multiple: false,
-                        }).then((path) => {
-                          if (typeof path === "string") setKeyPath(path);
-                        }, showError)
-                      }
-                    >
-                      Choose key
-                    </button>
-                    {keyPath && (
-                      <button
-                        type="button"
-                        className="setting-action"
-                        onClick={() => setKeyPath("")}
-                      >
-                        Clear
-                      </button>
-                    )}
+                    <div className="ssh-auth-choices" role="radiogroup">
+                      {authOptions.available.map((option) => {
+                        const Icon = methodIcons[option];
+                        const active = method === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={active ? "active" : ""}
+                            onClick={() => {
+                              methodPicked.current = true;
+                              setMethod(option);
+                            }}
+                          >
+                            <Icon size={13} />
+                            <span>{methodLabels[option]}</span>
+                            {active && <Check size={12} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="ssh-auth-note">{authOptions.summary}</p>
                   </div>
-                  {!editor.action && (
-                    <details className="workbench-exclusions">
-                      <DisclosureSummary>Tunnel ports</DisclosureSummary>
-                      <div className="devyy-modal-fields">
-                        <label>
-                          Local port
-                          <input
-                            name="localPort"
-                            type="number"
-                            min={1}
-                            max={65535}
-                            defaultValue={editor.server?.localPort ?? 3000}
-                            required
-                          />
-                        </label>
-                        <label>
-                          Remote port
-                          <input
-                            name="remotePort"
-                            type="number"
-                            min={1}
-                            max={65535}
-                            defaultValue={editor.server?.remotePort ?? 3000}
-                            required
-                          />
-                        </label>
-                      </div>
-                    </details>
+                )}
+                <div className="devyy-modal-fields">
+                  {showPasswordField && (
+                    <label>
+                      Account password
+                      <input
+                        autoFocus
+                        type="password"
+                        name="password"
+                        autoComplete="off"
+                      />
+                    </label>
                   )}
-                </ModalBody>
-                <ModalActions>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={!!busy}
-                    onClick={() => setEditor(undefined)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    className="button primary"
-                    disabled={!!busy}
-                    aria-busy={!!busy}
-                  >
-                    {editor.action ? "Connect" : "Save server"}
-                  </button>
-                </ModalActions>
-              </form>
-              <DialogToastHost id="ssh-form" />
-            </NativeModal>
-          )}
-        </AnimatePresence>,
-        document.body,
-      )}
+                  {showPassphraseField && (
+                    <label>
+                      Key passphrase
+                      <input
+                        autoFocus
+                        type="password"
+                        name="passphrase"
+                        autoComplete="off"
+                      />
+                    </label>
+                  )}
+                  {!authOptions && (
+                    <>
+                      <label>
+                        Account password
+                        <input
+                          autoFocus
+                          type="password"
+                          name="password"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <label>
+                        Key passphrase
+                        <input
+                          type="password"
+                          name="passphrase"
+                          autoComplete="off"
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="devyy-modal-fields">
+                  <label>
+                    Host
+                    <input
+                      name="host"
+                      autoFocus
+                      required
+                      defaultValue={editor.server?.host}
+                      placeholder="server.example.com"
+                      onBlur={() => void detectAuth(editor.server)}
+                    />
+                  </label>
+                  <label>
+                    Username
+                    <input
+                      name="user"
+                      required
+                      defaultValue={editor.server?.user}
+                      onBlur={() => void detectAuth(editor.server)}
+                    />
+                  </label>
+                  <label>
+                    Project folder
+                    <input
+                      name="folder"
+                      defaultValue={editor.server?.remotePath ?? "~"}
+                      placeholder="~"
+                    />
+                  </label>
+                  <label>
+                    SSH port
+                    <input
+                      name="sshPort"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      defaultValue={editor.server?.sshPort ?? 22}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Display name
+                    <input
+                      name="label"
+                      defaultValue={editor.server?.label}
+                      placeholder="Optional"
+                    />
+                  </label>
+                </div>
+                {authOptions && (
+                  <p className="ssh-auth-note ssh-auth-note-inline">
+                    {authOptions.summary}
+                  </p>
+                )}
+              </>
+            )}
+            <div className="ssh-key-setting">
+              <span title={keyPath}>
+                {keyPath ? keyPath.replace(/.*[/\\]/, "") : "Default SSH keys"}
+              </span>
+              <button
+                type="button"
+                className="setting-action"
+                onClick={() =>
+                  void open({
+                    title: "Choose a private SSH key",
+                    multiple: false,
+                  }).then((path) => {
+                    if (typeof path === "string") {
+                      setKeyPath(path);
+                      void detectAuth(editor.server);
+                    }
+                  }, showError)
+                }
+              >
+                Choose key
+              </button>
+              {keyPath && (
+                <button
+                  type="button"
+                  className="setting-action"
+                  onClick={() => {
+                    setKeyPath("");
+                    void detectAuth(editor.server);
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {!editor.action && (
+              <details className="workbench-exclusions">
+                <DisclosureSummary>Tunnel ports</DisclosureSummary>
+                <div className="devyy-modal-fields">
+                  <label>
+                    Local port
+                    <input
+                      name="localPort"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      defaultValue={editor.server?.localPort ?? 3000}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Remote port
+                    <input
+                      name="remotePort"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      defaultValue={editor.server?.remotePort ?? 3000}
+                      required
+                    />
+                  </label>
+                </div>
+              </details>
+            )}
+          </>
+        )}
+      </AddDialog>
       {createPortal(
         <AnimatePresence>
           {trust && (

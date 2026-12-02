@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import ErrorToast from "./ui/ErrorToast";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { type AIProposal } from "../lib/ai";
 import { hasAIContextDrag } from "../lib/aiContext";
@@ -35,7 +35,7 @@ import ResizeHandle from "./ResizeHandle";
 import ExtensionWebviews from "./ExtensionWebviews";
 import AIChatPanel from "./AIChatPanel";
 
-export default function AIWorkspace({
+function AIWorkspace({
   file,
   cwd,
   onSettings,
@@ -396,3 +396,9 @@ export default function AIWorkspace({
     </aside>
   );
 }
+
+/**
+ * The AI workspace is memoized so that workbench changes that do not touch
+ * the assistant leave the conversation alone.
+ */
+export default memo(AIWorkspace);

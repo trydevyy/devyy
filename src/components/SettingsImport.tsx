@@ -21,7 +21,9 @@ import {
   Check,
   FileCode2,
   LoaderCircle,
+  Package,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { invoke, native } from "../lib/native";
@@ -32,6 +34,7 @@ import {
 } from "../lib/settingsImport";
 import { controls } from "../lib/settingsCatalog";
 import type { Settings } from "../lib/types";
+
 export default function SettingsImport({
   settings,
   onChange,
@@ -43,6 +46,7 @@ export default function SettingsImport({
 }) {
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [busy, setBusy] = useState(true);
+  const [loading, setLoading] = useState<string>();
   const [error, setError] = useState("");
   const [data, setData] = useState<ImportData | null>(null);
   const [applied, setApplied] = useState(false);
@@ -63,11 +67,15 @@ export default function SettingsImport({
     void discover();
   }, []);
   const preview = data ? translateSettings(data, settings) : null;
+  /** Maps an editor name back to its identification mark. */
+  const sourceId = (name: string) =>
+    sources.find((source) => source.name === name)?.id ?? "";
   return (
     <div className="settings-import">
       <p className="settings-note">
-        Bring over compatible appearance, editor, saving, terminal, and keyboard
-        preferences. Review and apply the settings you want to keep.
+        Devyy looks for editors on this computer and brings over the settings
+        that map cleanly: appearance, editor, saving, terminal, and keyboard
+        preferences. Nothing is changed until you review and apply it.
       </p>
       {busy ? (
         <p className="import-progress">
@@ -76,29 +84,48 @@ export default function SettingsImport({
         </p>
       ) : (
         <div className="import-sources">
-          {sources.map((source) => (
-            <button
-              disabled={busy}
-              className={data?.name === source.name ? "selected" : ""}
-              key={source.id}
-              onClick={() => {
-                setBusy(true);
-                setError("");
-                setApplied(false);
-                void invoke<ImportData>("read_ide_settings", { id: source.id })
-                  .then(setData)
-                  .catch((e) => setError(String(e)))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <IDEIcon id={source.id} />
-              <span>
-                <strong>{source.name}</strong>
-                <small>{source.path}</small>
-              </span>
-              <ArrowDownToLine size={15} />
-            </button>
-          ))}
+          {sources.map((source) => {
+            const selected = data?.name === source.name;
+            return (
+              <button
+                disabled={!!loading}
+                className={selected ? "selected" : ""}
+                key={source.id}
+                aria-pressed={selected}
+                onClick={() => {
+                  setLoading(source.id);
+                  setError("");
+                  setApplied(false);
+                  void invoke<ImportData>("read_ide_settings", {
+                    id: source.id,
+                  })
+                    .then((result) => {
+                      setData(result);
+                      setLoading(undefined);
+                    })
+                    .catch((e) => {
+                      setError(String(e));
+                      setLoading(undefined);
+                    });
+                }}
+              >
+                <span className="import-source-icon">
+                  <IDEIcon id={source.id} />
+                </span>
+                <span className="import-source-text">
+                  <strong>{source.name}</strong>
+                  <small>{source.path}</small>
+                </span>
+                {loading === source.id ? (
+                  <LoaderCircle size={15} className="spinning" />
+                ) : selected ? (
+                  <Check size={15} />
+                ) : (
+                  <ArrowDownToLine size={15} />
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
       {!busy && !sources.length && (
@@ -110,15 +137,30 @@ export default function SettingsImport({
               : "Available in the desktop app"}
           </strong>
           <p>
-            Looks for VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium, and
-            Zed in their standard user configuration folders.
+            Devyy looks in the standard configuration folders for Visual Studio
+            Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Trae,
+            Antigravity, Kiro, Void, Positron, Codeium, PearAI, and Zed.
           </p>
         </div>
       )}
       {error && <ErrorToast message={error} />}
       {preview && data && (
         <section className="import-preview" aria-label="Import preview">
-          <h4>{data.name} preferences</h4>
+          <header className="import-preview-header">
+            <span className="import-preview-icon">
+              <IDEIcon id={sourceId(data.name)} />
+            </span>
+            <div>
+              <h4>{data.name} preferences</h4>
+              <small>
+                {preview.changes.length
+                  ? `${preview.changes.length} ${
+                      preview.changes.length === 1 ? "setting" : "settings"
+                    } ready to import`
+                  : "Nothing to import"}
+              </small>
+            </div>
+          </header>
           {preview.changes.length ? (
             <dl>
               {preview.changes.map((key) => (
@@ -148,13 +190,14 @@ export default function SettingsImport({
             </p>
           ))}
           {!!data.extensions.length && (
-            <p className="settings-note">
-              {data.extensions.length} extensions found. You can browse matching
-              packages on Open VSX in the next step.
+            <p className="settings-note import-extensions-note">
+              <Package size={13} /> {data.extensions.length} extension
+              {data.extensions.length === 1 ? "" : "s"} found. You can browse
+              matching packages on Open VSX in the next step.
             </p>
           )}
           <button
-            className="primary"
+            className="primary import-apply"
             disabled={!preview.changes.length || applied}
             onClick={() => {
               onChange(preview.patch);
@@ -163,10 +206,12 @@ export default function SettingsImport({
               toast.success(`Imported ${data.name} preferences`);
             }}
           >
-            {applied ? <Check size={13} /> : <ArrowDownToLine size={13} />}{" "}
+            {applied ? <Check size={13} /> : <Sparkles size={13} />}{" "}
             {applied
               ? "Imported"
-              : `Import ${preview.changes.length} preferences`}
+              : `Import ${preview.changes.length} ${
+                  preview.changes.length === 1 ? "preference" : "preferences"
+                }`}
           </button>
         </section>
       )}

@@ -200,6 +200,35 @@ export function messageAttachments(message: {
       ]
     : [];
 }
+
+/**
+ * The attachments of a message, cached by the message contents.
+ *
+ * The same attachment objects are returned for the same message so that
+ * memoized children do not re-render on every frame.
+ */
+const attachmentCache = new WeakMap<
+  object,
+  { key: string; attachments: AIAttachment[] }
+>();
+export function stableMessageAttachments(message: {
+  id?: string;
+  attachments?: AIAttachment[];
+  context?: { path: string; content: string };
+}): AIAttachment[] {
+  const key = message.attachments?.length
+    ? `attachments:${message.attachments.length}:${message.attachments
+        .map((item) => item.id)
+        .join(",")}`
+    : message.context
+      ? `context:${message.context.path}:${message.context.content.length}`
+      : "none";
+  const cached = attachmentCache.get(message);
+  if (cached && cached.key === key) return cached.attachments;
+  const attachments = messageAttachments(message);
+  attachmentCache.set(message, { key, attachments });
+  return attachments;
+}
 export function contextPrompt(message: {
   content: string;
   attachments?: AIAttachment[];

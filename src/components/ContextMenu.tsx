@@ -46,6 +46,7 @@ import {
   Redo2,
   Save,
   File,
+  Server,
   ChevronRight,
 } from "lucide-react";
 function actionIcon(label: string) {
@@ -64,6 +65,7 @@ function actionIcon(label: string) {
   if (/undo/i.test(label)) return Undo2;
   if (/redo/i.test(label)) return Redo2;
   if (/save/i.test(label)) return Save;
+  if (/ssh|server|remote/i.test(label)) return Server;
   if (/open|go to/i.test(label)) return ArrowUpRight;
   return File;
 }
@@ -226,10 +228,10 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     const dismiss = () => setMenu(null);
     window.addEventListener("resize", dismiss);
-    window.addEventListener("blur", dismiss);
+    // The menu stays open when the window loses focus. It closes when the
+    // user clicks elsewhere, presses Escape, or the layout changes.
     return () => {
       window.removeEventListener("resize", dismiss);
-      window.removeEventListener("blur", dismiss);
     };
   }, [menu]);
   const open = useCallback((e: MenuEvent, items: MenuItem[]) => {

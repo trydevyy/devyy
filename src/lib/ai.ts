@@ -15,6 +15,7 @@
 
 import { requestId as newRequestId } from "./requestId";
 import { supportedEffort } from "./aiReasoning";
+import { stripAgentTags } from "./aiTags";
 import { useSyncExternalStore } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke, listen, native } from "./native";
@@ -106,6 +107,7 @@ export interface AITool {
   status: "running" | "complete" | "error" | "cancelled";
   args?: Record<string, unknown>;
   detail?: string;
+  output?: string;
 }
 export interface AIMessage {
   id: string;
@@ -517,7 +519,11 @@ function persist() {
     try {
       localStorage.setItem(
         "devyy.ai.chats",
-        JSON.stringify(state.conversations.slice(0, 40)),
+        JSON.stringify(state.conversations.slice(0, 40), (key, value) =>
+          key === "tools" && Array.isArray(value)
+            ? value.map(({ output: _output, ...tool }: AITool) => tool)
+            : value,
+        ),
       );
     } catch {
       update({
@@ -1106,7 +1112,8 @@ export async function sendAIMessage(
   const recordUsage = usageRecorder(providerId);
   let pendingReasoning = "";
   let pendingText = "",
-    frame = 0;
+    frame = 0,
+    tagBuffer = "";
   const flushText = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -1124,6 +1131,15 @@ export async function sendAIMessage(
       });
     pendingText = "";
     pendingReasoning = "";
+  };
+  /** Releases a tag that was still waiting for its closing bracket. */
+  const flushTagBuffer = () => {
+    if (!tagBuffer) return;
+    const remainder = stripAgentTags(tagBuffer);
+    tagBuffer = "";
+    if (!remainder) return;
+    pendingText += remainder;
+    if (!frame) frame = requestAnimationFrame(flushText);
   };
   try {
     unlisten = await listen<{ requestId: string; kind: string; data: unknown }>(
@@ -1153,6 +1169,17 @@ export async function sendAIMessage(
               );
             }
           }
+          // Providers sometimes wrap the reply in XML-like tags. They are an
+          // artifact of the model, not part of the answer. A tag can be split
+          // across chunks, so the tail is held back until it is complete.
+          text = tagBuffer + text;
+          tagBuffer = "";
+          const partial = text.match(/<[^<>]*$/);
+          if (partial) {
+            tagBuffer = partial[0];
+            text = text.slice(0, text.length - partial[0].length);
+          }
+          text = stripAgentTags(text);
           if (text) {
             pendingText += text;
             if (!frame) frame = requestAnimationFrame(flushText);
@@ -1182,7 +1209,7 @@ export async function sendAIMessage(
           ) {
             const proposals = message.proposals ?? [];
             if (
-              proposals.length < 32 &&
+              proposals.length < 64 &&
               !proposals.some((p) => p.id === data.id)
             )
               editMessage(chatId, assistant.id, {
@@ -1240,6 +1267,7 @@ export async function sendAIMessage(
           ) || null,
       },
     });
+    flushTagBuffer();
     flushText();
     if (!stopped) {
       const reply = state.conversations
@@ -1259,6 +1287,7 @@ export async function sendAIMessage(
   } catch (e) {
     editMessage(chatId, assistant.id, { error: String(e) });
   } finally {
+    flushTagBuffer();
     flushText();
     const completed = state.conversations
       .find((c) => c.id === chatId)

@@ -13,17 +13,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { AnimatePresence } from "motion/react";
 import Skeleton from "./ui/Skeleton";
-import {
-  NativeModal,
-  ModalHeader,
-  ModalActions,
-  ModalBody,
-} from "./ui/ModalSurface";
+import AddDialog from "./ui/AddDialog";
 import Empty from "./Empty";
 import { writeClipboardText } from "../lib/clipboard";
-import { createPortal } from "react-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -43,7 +36,7 @@ import { invoke, listen, native } from "../lib/native";
 import { toast } from "sonner";
 import ActionMenu, { ActionMenuItem } from "./ui/ActionMenu";
 import Select from "./ui/Select";
-import { DialogToastHost, showError } from "./ui/ErrorToast";
+import { showError } from "./ui/ErrorToast";
 import { useConfirm } from "./ui/Confirm";
 import { useAccountProfile } from "./AccountSignIn";
 import { accountRequest } from "../lib/account";
@@ -160,8 +153,7 @@ export default function PortsPanel({
     }
   }
 
-  async function handleAddPort(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleAddPort(_form: HTMLFormElement) {
     if (!newPort || typeof newPort !== "number") return;
     if (!native) {
       showError("Open Devyy on your desktop to forward a port.");
@@ -446,114 +438,78 @@ export default function PortsPanel({
           ))}
         </ul>
       )}
-      {createPortal(
-        <AnimatePresence>
-          {showAdd && (
-            <NativeModal
-              className="devyy-modal-form compact-dialog compact-dialog-form"
-              aria-labelledby="port-dialog-title"
-              onCancel={(event) => {
-                event.preventDefault();
-                if (!busy) setShowAdd(false);
-              }}
-            >
-              <form onSubmit={handleAddPort}>
-                <ModalHeader
-                  id="port-dialog-title"
-                  title="Forward a port"
-                  icon={<Radio size={18} />}
-                  busy={!!busy}
-                  onClose={() => setShowAdd(false)}
-                />
-                <ModalBody className="compact-dialog-content">
-                  <div className="devyy-modal-fields">
-                    <label>
-                      Local port
-                      <input
-                        type="number"
-                        required
-                        min={1}
-                        max={65535}
-                        autoFocus
-                        placeholder="3000"
-                        value={newPort}
-                        onChange={(event) =>
-                          setNewPort(
-                            event.target.value
-                              ? Number(event.target.value)
-                              : "",
-                          )
-                        }
-                      />
-                    </label>
-                    <label>
-                      Label
-                      <input
-                        placeholder="Optional"
-                        value={newLabel}
-                        onChange={(event) => setNewLabel(event.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Protocol
-                      <Select
-                        aria-label="Protocol"
-                        value={newProtocol}
-                        onChange={(event) =>
-                          setNewProtocol(event.target.value as "http" | "https")
-                        }
-                      >
-                        <option value="http">HTTP</option>
-                        <option value="https">HTTPS</option>
-                      </Select>
-                    </label>
-                    <label>
-                      Access
-                      <Select
-                        aria-label="Access"
-                        value={newVisibility}
-                        onChange={(event) =>
-                          setNewVisibility(
-                            event.target.value as "private" | "public",
-                          )
-                        }
-                      >
-                        <option value="private">Private</option>
-                        <option value="public">Public</option>
-                      </Select>
-                    </label>
-                  </div>
-                  <p>
-                    {newVisibility === "private"
-                      ? "Only your Devyy account can open this address."
-                      : "Anyone with the address can open this service."}
-                  </p>
-                </ModalBody>
-                <ModalActions>
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={busy}
-                    onClick={() => setShowAdd(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="button primary"
-                    aria-busy={busy}
-                    disabled={busy || !newPort}
-                  >
-                    Forward port
-                  </button>
-                </ModalActions>
-              </form>
-              <DialogToastHost id="port-form" />
-            </NativeModal>
-          )}
-        </AnimatePresence>,
-        document.body,
-      )}
+      <AddDialog
+        open={showAdd}
+        title="Forward a port"
+        description="Share a local HTTP or HTTPS service through a Devyy address."
+        icon={<Radio size={18} />}
+        toastHost="port-form"
+        busy={!!busy}
+        onClose={() => setShowAdd(false)}
+        onSubmit={(form) => void handleAddPort(form)}
+        submitLabel="Forward port"
+      >
+        <>
+          <div className="devyy-modal-fields">
+            <label>
+              Local port
+              <input
+                type="number"
+                required
+                min={1}
+                max={65535}
+                autoFocus
+                placeholder="3000"
+                value={newPort}
+                onChange={(event) =>
+                  setNewPort(
+                    event.target.value ? Number(event.target.value) : "",
+                  )
+                }
+              />
+            </label>
+            <label>
+              Label
+              <input
+                placeholder="Optional"
+                value={newLabel}
+                onChange={(event) => setNewLabel(event.target.value)}
+              />
+            </label>
+            <label>
+              Protocol
+              <Select
+                aria-label="Protocol"
+                value={newProtocol}
+                onChange={(event) =>
+                  setNewProtocol(event.target.value as "http" | "https")
+                }
+              >
+                <option value="http">HTTP</option>
+                <option value="https">HTTPS</option>
+              </Select>
+            </label>
+            <label>
+              Access
+              <Select
+                aria-label="Access"
+                value={newVisibility}
+                onChange={(event) =>
+                  setNewVisibility(event.target.value as "private" | "public")
+                }
+              >
+                <option value="private">Private</option>
+                <option value="public">Public</option>
+              </Select>
+            </label>
+          </div>
+          <p className="devyy-dialog-hint">
+            {newVisibility === "private"
+              ? "Only your Devyy account can open this address."
+              : "Anyone with the address can open this service."}
+          </p>
+        </>
+      </AddDialog>
     </section>
   );
 }

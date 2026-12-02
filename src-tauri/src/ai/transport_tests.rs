@@ -210,6 +210,129 @@ fn executable(script: &str) -> (tempfile::TempDir, String) {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     (dir, path.to_string_lossy().into())
 }
+
+#[test]
+fn only_temporary_failures_are_retried() {
+    for status in [408, 425, 429, 500, 502, 503, 504] {
+        assert!(is_retryable_status(status), "{status} should be retried");
+    }
+    for status in [400, 401, 403, 404, 422] {
+        assert!(
+            !is_retryable_status(status),
+            "{status} should not be retried"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limited_request_is_retried_until_it_succeeds() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        // The first attempt is rate limited, the second one works.
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buffer).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buffer[..n]);
+                if let Some(index) = request.windows(4).position(|b| b == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..index]).to_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|l| l.trim().parse::<usize>().ok())
+                        })
+                        .unwrap();
+                    if request.len() >= index + 4 + length {
+                        break;
+                    }
+                }
+            }
+            if attempt == 0 {
+                write!(
+                    socket,
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{{\"error\":{{\"message\":\"slow down\"}}}}"
+                )
+                .unwrap();
+            } else {
+                let body =
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        }
+    });
+    let mut p = fixture_provider("custom");
+    p.endpoint = format!("http://{address}/v1");
+    let (app, events) = app();
+    http_chat(app.handle(), &p, &chat()).await.unwrap();
+    server.join().unwrap();
+    let events = events.lock().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e["kind"] == "delta" && e["data"] == "ok"));
+}
+
+#[tokio::test]
+async fn a_reply_that_hits_the_output_limit_continues_instead_of_failing() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buffer).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buffer[..n]);
+                if let Some(index) = request.windows(4).position(|b| b == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..index]).to_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|l| l.trim().parse::<usize>().ok())
+                        })
+                        .unwrap();
+                    if request.len() >= index + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let body = if attempt == 0 {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"first\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\" second\"}}]}\n\ndata: [DONE]\n\n"
+            };
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let mut p = fixture_provider("custom");
+    p.endpoint = format!("http://{address}/v1");
+    let (app, events) = app();
+    http_chat(app.handle(), &p, &chat()).await.unwrap();
+    server.join().unwrap();
+    let events = events.lock().unwrap();
+    let text = events
+        .iter()
+        .filter(|e| e["kind"] == "delta")
+        .filter_map(|e| e["data"].as_str())
+        .collect::<String>();
+    assert_eq!(text, "first second");
+    assert!(!events.iter().any(|e| e["kind"] == "error"));
+}
 #[cfg(unix)]
 #[tokio::test]
 async fn provider_failures_report_diagnostics_and_drain_large_stderr() {

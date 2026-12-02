@@ -123,6 +123,9 @@ test("bundle installation waits for dependencies, shows their progress, and repa
   await page.goto("/?playground=1");
   await page.getByRole("button", { name: "Preferences", exact: true }).click();
   await page.getByRole("tab", { name: "Extensions", exact: true }).click();
+  await page
+    .getByText("Manage extensions and browse Open VSX", { exact: true })
+    .click();
   const row = page
     .locator(".extension-row")
     .filter({ hasText: "Bundle fixture" });

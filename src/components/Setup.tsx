@@ -310,11 +310,21 @@ export default function Setup({
                 </>
               )}
               {current === "Import" && (
-                <SettingsImport
-                  settings={settings}
-                  onChange={onChange}
-                  onSuggestions={setSuggestions}
-                />
+                <>
+                  <div className="setup-intro">
+                    <h3>Bring your setup with you</h3>
+                    <p>
+                      Devyy finds the editors you already use and copies over
+                      the settings that map cleanly. You stay in control:
+                      nothing changes until you review and apply the import.
+                    </p>
+                  </div>
+                  <SettingsImport
+                    settings={settings}
+                    onChange={onChange}
+                    onSuggestions={setSuggestions}
+                  />
+                </>
               )}
               {current === "Extensions" && (
                 <ExtensionManager suggested={suggestions} />

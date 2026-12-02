@@ -15,6 +15,13 @@
 
 import { useState } from "react";
 import { FileCode2 } from "lucide-react";
+
+/**
+ * Identification marks for the editors Devyy can import preferences from.
+ *
+ * The marks are simple neutral glyphs so they stay recognisable next to the
+ * upstream logos without imitating them.
+ */
 const icons: Record<string, string> = {
   vscode: "vscode.png",
   "vscode-insiders": "vscode.png",
@@ -22,7 +29,15 @@ const icons: Record<string, string> = {
   windsurf: "windsurf.ico",
   vscodium: "vscodium.svg",
   zed: "zed.png",
+  trae: "trae.svg",
+  antigravity: "antigravity.svg",
+  kiro: "kiro.svg",
+  void: "void.svg",
+  positron: "positron.svg",
+  codeium: "codeium.svg",
+  pearai: "pearai.svg",
 };
+
 export default function IDEIcon({ id }: { id: string }) {
   const [failed, setFailed] = useState(false);
   return icons[id] && !failed ? (

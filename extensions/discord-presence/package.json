@@ -1,0 +1,93 @@
+{
+  "name": "discord-presence",
+  "displayName": "Discord Presence",
+  "description": "Shows what you are working on in your Discord status. Works in Visual Studio Code, VSCodium, Cursor, Windsurf, and Devyy.",
+  "version": "1.0.0",
+  "publisher": "devyy",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "discord",
+    "presence",
+    "rpc",
+    "status"
+  ],
+  "main": "./extension.cjs",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "discordPresence.toggle",
+        "title": "Toggle Discord Presence",
+        "category": "Discord"
+      },
+      {
+        "command": "discordPresence.reconnect",
+        "title": "Reconnect to Discord",
+        "category": "Discord"
+      }
+    ],
+    "configuration": {
+      "title": "Discord Presence",
+      "properties": {
+        "discordPresence.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show your current file and project in your Discord status."
+        },
+        "discordPresence.showFileName": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include the name of the file you are editing."
+        },
+        "discordPresence.showElapsedTime": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show how long you have been working on the current file."
+        },
+        "discordPresence.showWorkspaceName": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include the name of the open folder or workspace."
+        },
+        "discordPresence.status": {
+          "type": "string",
+          "default": "",
+          "description": "Optional status line shown next to your activity."
+        },
+        "discordPresence.clientId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Discord application ID to use instead of the bundled ID."
+        }
+      }
+    }
+  },
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/trydevyy/devyy.git",
+    "directory": "extensions/discord-presence"
+  },
+  "files": [
+    "discord.cjs",
+    "extension.cjs",
+    "file-icons.json",
+    "icon.png",
+    "icon.svg",
+    "THIRD-PARTY-NOTICE",
+    "LICENSE"
+  ]
+}

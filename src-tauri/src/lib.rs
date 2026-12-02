@@ -180,6 +180,7 @@ pub fn run() {
             remote::port_forward,
             ssh::ssh_open_workspace,
             ssh::ssh_release_workspace,
+            ssh::ssh_auth_options,
             github::github_status,
             github::github_login,
             github::github_git_identity,
