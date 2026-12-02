@@ -4040,7 +4040,8 @@ export default function App() {
         return;
       }
       const current = getCurrentWindow();
-      void current.isFullscreen()
+      void current
+        .isFullscreen()
         .then((fullscreen) => current.setFullscreen(!fullscreen))
         .catch(notify);
     },
