@@ -17,6 +17,7 @@ mod account;
 mod ai;
 mod app_info;
 mod appearance;
+mod archive;
 mod associations;
 mod crash_report;
 mod debug;
@@ -218,6 +219,7 @@ pub fn run() {
             graphics::set_hardware_acceleration,
             workspace::read_preview_image,
             workspace::read_binary_preview,
+            archive::extract_workspace_zip,
             workspace::read_preview_media,
             menus::set_menu_shortcuts,
             workspace::open_workspace,

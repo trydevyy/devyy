@@ -43,6 +43,7 @@ async function fixture(
         "drawing.svg",
         "sound.mp3",
         "payload.bin",
+        "sample.zip",
         "styles.css",
       ].map((path) => ({ path, name: path, directory: false }));
       files.push({ path: "target", name: "target", directory: true });
@@ -128,6 +129,10 @@ async function fixture(
             if (command === "list_files") return files;
             if (command === "list_directory")
               return [{ path: "target/debug", name: "debug", directory: true }];
+            if (command === "extract_workspace_zip") {
+              files.push({ path: "sample", name: "sample", directory: true });
+              return "sample";
+            }
             if (command === "read_binary_preview") return [0, 65, 255];
             if (command === "read_file" && args.path === "payload.bin")
               throw "BINARY_FILE:This file is not UTF-8 text.";
@@ -657,6 +662,20 @@ test("Rust Dependencies refreshes after startup and retains expanded crates", as
   await expect(
     page.locator(".tree-row .filename").filter({ hasText: /^main.rs$/ }),
   ).toBeVisible();
+});
+
+test("opening a ZIP extracts it and refreshes the project tree", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole("button", { name: "sample.zip", exact: true }).click();
+  await expect(page.getByText("Extracted to sample")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "sample", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "sample.zip", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("binary files warn before loading a read-only hex preview", async ({

@@ -1685,12 +1685,46 @@ export default function App() {
         log(String(error));
       });
   }
+  const extractingArchives = useRef(new Set<string>());
   async function openFile(path: string, line?: number, initial = false) {
     const root = wsRef.current.root;
     const workspaceRequest = workspaceOpenRequest.current;
+    const archiveKey =
+      root !== "demo" && !wsRef.current.remotePath && /\.zip$/i.test(path)
+        ? `${root}\0${path}`
+        : undefined;
+    if (archiveKey && extractingArchives.current.has(archiveKey)) return;
     const request = ++fileOpenRequest.current;
     setOpeningFile(false);
     try {
+      if (archiveKey) {
+        extractingArchives.current.add(archiveKey);
+        setOpeningFile(true);
+        try {
+          const folder = await invoke<string>("extract_workspace_zip", {
+            path,
+          });
+          if (workspaceRequest === workspaceOpenRequest.current) {
+            await refresh();
+            if (workspaceRequest === workspaceOpenRequest.current) {
+              const parts = folder.split("/");
+              setExpandedFolders(
+                (current) =>
+                  new Set([
+                    ...current,
+                    ...parts.map((_, index) =>
+                      parts.slice(0, index + 1).join("/"),
+                    ),
+                  ]),
+              );
+            }
+          }
+          showToast.success(`Extracted to ${folder}`);
+        } finally {
+          extractingArchives.current.delete(archiveKey);
+        }
+        return;
+      }
       let existing = tabsRef.current.find((t) => t.path === path);
       if (!existing) {
         let previewKind = filePreviewKind(path);

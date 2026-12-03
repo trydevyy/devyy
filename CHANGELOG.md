@@ -12,6 +12,7 @@
 - Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
 - Source Control loads changes in batches as you scroll instead of splitting the list into pages.
 - Binary files open to a warning with an optional read-only hex preview of the first 4 KiB.
+- Opening a ZIP in a local project extracts it into an unused sibling folder and refreshes Explorer.
 
 ## v0.4.0
 
