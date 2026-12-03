@@ -108,6 +108,10 @@ fn stamp_metadata(m: &fs::Metadata) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     Ok(format!("{}:{}", modified.as_nanos(), m.len()))
 }
+fn entry_is_directory(path: &Path, kind: fs::FileType) -> bool {
+    kind.is_dir() || (kind.is_symlink() && fs::metadata(path).is_ok_and(|target| target.is_dir()))
+}
+
 fn scan_entries(base: &Path, depth: usize, limit: usize) -> Vec<Entry> {
     let mut out: Vec<Entry> = WalkBuilder::new(base)
         .hidden(false)
@@ -130,7 +134,9 @@ fn scan_entries(base: &Path, depth: usize, limit: usize) -> Vec<Entry> {
                 .to_string_lossy()
                 .replace('\\', "/"),
             name: e.file_name().to_string_lossy().into(),
-            directory: e.file_type().is_some_and(|f| f.is_dir()),
+            directory: e
+                .file_type()
+                .is_some_and(|kind| entry_is_directory(e.path(), kind)),
         })
         .collect();
     out.sort_by_cached_key(|entry| (!entry.directory, entry.path.to_lowercase()));
@@ -163,7 +169,7 @@ fn explorer_entries(base: &Path, depth: usize, limit: usize) -> Vec<Entry> {
                 continue;
             };
             let path = item.path();
-            let directory = kind.is_dir();
+            let directory = entry_is_directory(&path, kind);
             let name = item.file_name().to_string_lossy().into_owned();
             out.push(Entry {
                 path: path
@@ -174,7 +180,8 @@ fn explorer_entries(base: &Path, depth: usize, limit: usize) -> Vec<Entry> {
                 name: name.clone(),
                 directory,
             });
-            if directory
+            // List directory symlinks, but only traverse them on explicit expansion.
+            if kind.is_dir()
                 && !matches!(
                     name.as_str(),
                     "node_modules" | "target" | ".next" | "dist" | ".venv" | "vendor" | "build"
@@ -203,7 +210,10 @@ fn directory_entries(base: &Path, path: &str) -> Result<Vec<Entry>, String> {
                 .to_string_lossy()
                 .replace('\\', "/"),
             name: item.file_name().to_string_lossy().into_owned(),
-            directory: item.file_type().map_err(|e| e.to_string())?.is_dir(),
+            directory: entry_is_directory(
+                &item.path(),
+                item.file_type().map_err(|e| e.to_string())?,
+            ),
         });
     }
     out.sort_by_cached_key(|e| (!e.directory, e.name.to_lowercase()));
@@ -955,6 +965,38 @@ mod tests {
             || f.path.starts_with(".git/")));
         fs::remove_dir_all(base).unwrap();
     }
+    #[cfg(unix)]
+    #[test]
+    fn explorer_classifies_links_without_recursing_into_them() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        fs::create_dir(base.join("source")).unwrap();
+        fs::write(base.join("source/main.rs"), "").unwrap();
+        symlink("source", base.join("alias")).unwrap();
+        symlink("source/main.rs", base.join("shortcut")).unwrap();
+        symlink(".", base.join("loop")).unwrap();
+        symlink("missing", base.join("broken")).unwrap();
+        let entries = explorer_entries(&base, 20, 100);
+        for path in ["alias", "loop"] {
+            assert!(entries
+                .iter()
+                .any(|entry| entry.path == path && entry.directory));
+        }
+        for path in ["shortcut", "broken"] {
+            assert!(entries
+                .iter()
+                .any(|entry| entry.path == path && !entry.directory));
+        }
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.path.starts_with("alias/") || entry.path.starts_with("loop/")));
+        assert_eq!(
+            directory_entries(&base, "alias").unwrap()[0].path,
+            "alias/main.rs"
+        );
+    }
+
     #[test]
     fn explorer_includes_ignored_files_and_loads_generated_children_on_demand() {
         let dir = tempfile::tempdir().unwrap();

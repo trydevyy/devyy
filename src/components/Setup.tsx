@@ -77,7 +77,11 @@ export default function Setup({
       >
         <header className="devyy-modal-heading setup-header">
           <div className="setup-identity">
-            <Asterisk size={18} aria-hidden="true" />
+            <Asterisk
+              className="devyy-accent-mark"
+              size={18}
+              aria-hidden="true"
+            />
             <span>Set up Devyy</span>
           </div>
           <h2 className="setup-page-title">

@@ -188,6 +188,7 @@ export default forwardRef<
         term.dispose();
       };
     }
+    let ptySize: { cols: number; rows: number } | undefined;
     let id: number | null = null,
       disposed = false;
     const queued = new Map<number, number[][]>();
@@ -235,9 +236,9 @@ export default forwardRef<
         drainListeners();
         return;
       }
+      ptySize = { cols: term.cols, rows: term.rows };
       id = await invoke<number>("terminal_create", {
-        cols: term.cols,
-        rows: term.rows,
+        ...ptySize,
         profile,
         options: extensionOptions,
       });
@@ -245,6 +246,7 @@ export default forwardRef<
         await invoke("terminal_close", { id });
         return;
       }
+      requestFit.current();
       for (const data of queued.get(id) ?? []) term.write(new Uint8Array(data));
       queued.clear();
       setStarting(false);
@@ -329,12 +331,16 @@ export default forwardRef<
         )
           return;
         fit.fit();
-        if (id !== null)
-          void invoke("terminal_resize", {
-            id,
-            cols: term.cols,
-            rows: term.rows,
-          }).catch(() => {});
+        if (
+          id !== null &&
+          (term.cols !== ptySize?.cols || term.rows !== ptySize?.rows)
+        ) {
+          const size = { cols: term.cols, rows: term.rows };
+          ptySize = size;
+          void invoke("terminal_resize", { id, ...size }).catch(() => {
+            if (ptySize === size) ptySize = undefined;
+          });
+        }
       });
     };
     const observer = new ResizeObserver(scheduleFit);
@@ -377,11 +383,9 @@ export default forwardRef<
         />
       ) : (
         <>
-          <div
-            className="xterm-host"
-            ref={host}
-            aria-busy={!preview && starting}
-          />
+          <div className="xterm-host" aria-busy={!preview && starting}>
+            <div className="xterm-fit" ref={host} />
+          </div>
           {!preview && starting && (
             <Skeleton variant="terminal" label="Starting terminal" />
           )}

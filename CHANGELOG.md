@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.0 (in development)
+
+### Editor and workbench
+
+- The terminal fits rows and columns within its padded panel during resizing and sends PTY resize requests only when the grid changes.
+- Local Explorer shows folder links as folders and loads their children on demand.
+- Application menu labels follow interface text size on Windows and Linux. macOS menu bar sizing follows system settings.
+- Context menus have more room for actions, with quieter borders and clearer grouping.
+- The Devyy marks in the main UI and the agent’s active input border follow the selected accent. Muted footer marks retain their text color.
+
 ## v0.4.0
 
 ### Workspace and remote development

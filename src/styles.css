@@ -1687,8 +1687,11 @@ a {
   overflow: hidden;
 }
 
-.xterm {
+.xterm-fit,
+.xterm-fit > .xterm {
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* The fitted rows can leave a partial row exposed during a resize. */
@@ -8834,7 +8837,7 @@ body {
 .ai-composer.is-agent-working {
   position: relative;
   border-color: var(--border-strong) !important;
-  box-shadow: 0 0 16px rgba(255, 255, 255, 0.06) !important;
+  box-shadow: 0 0 16px var(--accent-soft) !important;
 }
 
 .ai-composer.is-agent-working::before {
@@ -8847,10 +8850,10 @@ body {
     from var(--beam-angle, 0deg),
     transparent 0deg,
     transparent 260deg,
-    rgba(255, 255, 255, 0.15) 290deg,
-    rgba(255, 255, 255, 0.8) 330deg,
-    #ffffff 350deg,
-    rgba(255, 255, 255, 0.25) 360deg
+    color-mix(in srgb, var(--accent) 15%, transparent) 290deg,
+    color-mix(in srgb, var(--accent) 80%, transparent) 330deg,
+    var(--accent) 350deg,
+    color-mix(in srgb, var(--accent) 25%, transparent) 360deg
   );
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
@@ -14172,7 +14175,7 @@ details[open] > .devyy-disclosure-summary > .disclosure-chevron {
   flex: 1 1 0;
   align-items: center;
   min-width: 0;
-  height: 26px;
+  height: max(26px, calc(24px * var(--ui-text-scale, 1)));
   gap: 2px;
   position: relative;
   overflow: hidden;
@@ -14180,13 +14183,13 @@ details[open] > .devyy-disclosure-summary > .disclosure-chevron {
 
 .desktop-menu-button,
 .header-menu-measure > button {
-  padding: 4px 8px;
-  height: 26px;
+  padding: 4px calc(8px * var(--ui-text-scale, 1));
+  height: max(26px, calc(24px * var(--ui-text-scale, 1)));
   border-radius: 5px;
   border: none;
   background: transparent;
   font:
-    12px "DM Sans",
+    calc(12px * var(--ui-text-scale, 1)) "DM Sans",
     sans-serif;
   color: var(--secondary);
   white-space: nowrap;
@@ -14406,7 +14409,18 @@ body:has(> svg[data-context-glass]) .devyy {
   width: min(244px, calc(100vw - 16px));
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
-  padding: 4px;
+  padding: 5px;
+  border-color: var(--line);
+  border-radius: 10px;
+}
+
+.context-menu .context-menu-entry > button {
+  min-height: 30px;
+  padding-inline: 9px;
+}
+
+.context-menu .context-separator {
+  margin: 4px 5px;
 }
 
 .context-menu .menu-leading {
@@ -19227,4 +19241,9 @@ dialog.devyy-modal.service-dialog {
 }
 .service-dialog-port .devyy-modal-fields label:last-child {
   grid-column: 1 / -1;
+}
+
+.devyy-logo,
+.devyy-accent-mark {
+  color: var(--accent);
 }

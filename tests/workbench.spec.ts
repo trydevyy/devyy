@@ -951,6 +951,21 @@ test("developer panel uses one background for all tabs and bundled themes", asyn
       const viewport = panel.locator(".xterm-viewport").first();
       await expect(viewport).toHaveCSS("background-color", color);
       await expect(viewport).toHaveCSS("overflow-x", "hidden");
+      await expect
+        .poll(() =>
+          panel
+            .locator(".xterm-fit")
+            .first()
+            .evaluate((fit) => {
+              const screen = fit.querySelector(".xterm-screen");
+              return (
+                !!screen &&
+                screen.getBoundingClientRect().bottom <=
+                  fit.getBoundingClientRect().bottom + 1
+              );
+            }),
+        )
+        .toBe(true);
     }
     for (const name of ["problems", "output", "ports"]) {
       await page.locator(`#panel-tab-${name}`).click();

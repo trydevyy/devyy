@@ -411,7 +411,7 @@ export default function Preferences({
     <div className="settings-layout settings-workbench">
       <div className="settings-chrome">
         <div className="settings-identity">
-          <Asterisk size={21} strokeWidth={2.2} />
+          <Asterisk className="devyy-accent-mark" size={21} strokeWidth={2.2} />
           <strong>Settings</strong>
         </div>
         <div className="settings-search">

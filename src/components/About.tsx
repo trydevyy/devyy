@@ -83,7 +83,7 @@ export default function About({
   return (
     <section className="about-details" aria-label="About devyy">
       <div className="about-app">
-        <Asterisk size={36} />
+        <Asterisk className="devyy-accent-mark" size={36} />
         <div>
           <h3>devyy</h3>
           <span>

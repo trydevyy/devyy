@@ -172,7 +172,9 @@ export default forwardRef<
   ]);
   return (
     <div className="terminal-content">
-      <div className="xterm-host" ref={host} />
+      <div className="xterm-host">
+        <div className="xterm-fit" ref={host} />
+      </div>
     </div>
   );
 });

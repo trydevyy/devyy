@@ -45,7 +45,7 @@ export default function HelpModal({
       >
         <ModalHeader
           title="Keyboard shortcuts"
-          icon={<Asterisk size={18} />}
+          icon={<Asterisk className="devyy-accent-mark" size={18} />}
           onClose={onClose}
           closeLabel="Close help"
         />

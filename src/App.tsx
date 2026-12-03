@@ -5178,7 +5178,7 @@ export default function App() {
             onClick={() => setActive("")}
             aria-label="devyy home"
           >
-            <Asterisk size={19} strokeWidth={2.2} />
+            <Asterisk className="devyy-accent-mark" size={19} strokeWidth={2.2} />
             <span>devyy</span>
           </button>
           <span className="title-divider" data-tauri-drag-region />
@@ -6294,7 +6294,7 @@ export default function App() {
               ) : (
                 <div className="welcome">
                   <div className="welcome-eyebrow">
-                    <Asterisk size={54} aria-hidden="true" />
+                    <Asterisk className="devyy-accent-mark" size={54} aria-hidden="true" />
                   </div>
                   <div className="welcome-layout">
                     <div className="welcome-intro">

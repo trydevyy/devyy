@@ -1,5 +1,13 @@
 # Devyy roadmap
 
+## v0.5.0 delivery stages
+
+1. **Workbench sizing and polish — implemented.** Update context menu styling, scale Windows and Linux application menu labels, constrain terminal fitting to its pane, color prominent Devyy marks and agent activity with the accent, and classify local file and folder links. Native Windows and Linux visual verification remains open.
+2. **Files, source control, and language services — pending.** Diagnose completion failures across built-in and extension language providers. Replace Source Control pagination with virtualized rendering and incremental loading. Add ZIP extraction with path containment and size limits, video previews, and a binary-file warning with an explicit open action. Extend link handling to remote workspaces.
+3. **Window lifecycle, CLI, and distribution — pending.** Introduce independent workspace state per window and route CLI open requests to the correct window. Measure native process and webview behavior on each desktop OS, including task-manager grouping and resource use. Prepare separate Chocolatey, WinGet, and Linux packaging repositories after the installation and upgrade contracts are stable.
+4. **Provider branding, import, and runtime polish — pending.** Add custom AI provider images and a curated logo picker. Correct editor import artwork and normalize logo presentation. Profile agent streaming and transitions, then verify resource savings with before-and-after measurements. Expand extension API support against a prioritized compatibility inventory and real extension fixtures.
+5. **Store publishing and operations — pending.** Widen the storefront and redesign the Creator dashboard and Administration around listing and version workflows. Add scoped, revocable publishing tokens, version management, and listing edits with moderation and audit coverage. Verify upload, release, and moderation flows end to end.
+
 ## Desktop priorities
 
 - Validate packaged editor and installer flows on every release platform. Linux development and AppImage launches have been exercised on CachyOS with NVIDIA Wayland. Broader distribution coverage and Windows and macOS release runs remain part of the release gate.
