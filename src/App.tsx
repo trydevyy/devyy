@@ -118,7 +118,7 @@ const DiffEditor = lazy(() => import("./components/DiffEditor"));
 import Editor, { offset, toPosition } from "./components/Editor";
 import ProblemList from "./components/ProblemList";
 import FileTree, { FileIcon } from "./components/FileTree";
-import Setup from "./components/Setup";
+const Setup = lazy(() => import("./components/Setup"));
 import ExtensionViews from "./components/ExtensionViews";
 import ExtensionWebviews from "./components/ExtensionWebviews";
 import ExtensionStatusItems from "./components/ExtensionStatusItems";
@@ -7080,12 +7080,27 @@ export default function App() {
           />
         )}
         {setupOpen && (
-          <Setup
+          <Suspense
             key="setup"
-            settings={settings}
-            onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-            onFinish={finishSetup}
-          />
+            fallback={
+              <ModalBackdrop className="setup-backdrop">
+                <ModalSurface
+                  className="setup-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Loading setup"
+                >
+                  <Skeleton variant="workbench" label="Loading setup" />
+                </ModalSurface>
+              </ModalBackdrop>
+            }
+          >
+            <Setup
+              settings={settings}
+              onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+              onFinish={finishSetup}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
       <StoreSprites

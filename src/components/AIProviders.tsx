@@ -19,7 +19,7 @@ import { requestId as newRequestId } from "../lib/requestId";
 import ErrorToast, { DialogToastHost } from "./ui/ErrorToast";
 import { AnimatePresence, motion } from "motion/react";
 import { useSurfaceMotion } from "../lib/motion";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import {
   aiAccount,
@@ -32,8 +32,9 @@ import {
 } from "../lib/ai";
 import { native, nativeLinux } from "../lib/native";
 import AIProviderIcon from "./AIProviderIcon";
-import AIUsage from "./AIUsage";
 import AIProviderDetail, { accountInfo } from "./AIProviderDetail";
+
+const AIUsage = lazy(() => import("./AIUsage"));
 
 export default function AIProviders() {
   const { transition, instant } = useSurfaceMotion();
@@ -306,14 +307,20 @@ export default function AIProviders() {
               exit={{ x: slideDistance, opacity: 0 }}
               transition={transition}
             >
-              <AIUsage
-                embedded
-                providerId={chosen}
-                onClose={() => {
-                  restoreUsageFocus.current = true;
-                  setUsage(false);
-                }}
-              />
+              <Suspense
+                fallback={
+                  <Skeleton variant="workbench" label="Loading AI usage" />
+                }
+              >
+                <AIUsage
+                  embedded
+                  providerId={chosen}
+                  onClose={() => {
+                    restoreUsageFocus.current = true;
+                    setUsage(false);
+                  }}
+                />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>

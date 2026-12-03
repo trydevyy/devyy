@@ -2,11 +2,47 @@
 
 ## v0.5.0 delivery stages
 
-1. **Workbench sizing and polish — implemented.** Update context menu styling, scale Windows and Linux application menu labels, constrain terminal fitting to its pane, color prominent Devyy marks and agent activity with the accent, and classify local file and folder links. Native Windows and Linux visual verification remains open.
-2. **Files, source control, and language services — in progress.** Completion sources now retain language-specific suggestions and refresh server results as you type. Source Control loads more rows on scroll, and binary files detected by the text reader have a bounded, opt-in hex preview. Dropped archives and File → Open Archive extract into a subfolder of the current local project. From the welcome screen, Devyy extracts beside the archive and opens the result as a project. ZIP, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with any of those four codecs are supported. Native drag acceptance and additional formats remain open. Local media byte-range handling is implemented for macOS and Windows. Still pending are native playback validation, Linux and SSH media streaming, full list virtualization, live language-provider validation, and large binary-file handling. SSH Explorer classifies in-workspace directory symlinks while keeping traversal on demand. Live SFTP validation remains open.
-3. **Window lifecycle, CLI, and distribution — in progress.** Startup and second-instance launch paths accept a `--` separator, and macOS and Linux can print CLI help and version without opening a window. Introduce independent workspace state per window and route CLI open requests to the correct window. Measure native process and webview behavior on each desktop OS, including task-manager grouping and resource use. Prepare separate Chocolatey, WinGet, and Linux packaging repositories after the installation and upgrade contracts are stable.
-4. **Provider branding, import, and runtime polish — in progress.** Provider settings support bundled logos and local image uploads. Import uses Microsoft’s stable VS Code mark and a shared, aspect-ratio-preserving icon renderer. Replacing the remaining fallback editor artwork is still open. Profile agent streaming and transitions, then verify resource savings with before-and-after measurements. Expand extension API support against a prioritized compatibility inventory and real extension fixtures.
-5. **Store publishing and operations — pending.** Widen the storefront and redesign the Creator dashboard and Administration around listing and version workflows. Add scoped, revocable publishing tokens, version management, and listing edits with moderation and audit coverage. Verify upload, release, and moderation flows end to end.
+### Workbench sizing and polish
+
+- [x] Restyle context menus and scale Windows and Linux application-menu labels with the UI.
+- [x] Fit terminal rows and columns inside the pane during resizing.
+- [x] Apply the accent color to prominent Devyy marks and agent activity.
+- [x] Show local file and folder symlinks with the correct entry type.
+- [ ] Verify workbench sizing, native menus, and appearance on Windows and Linux.
+
+### Files, source control, and language services
+
+- [x] Keep language-specific completions alongside Devyy suggestions and refresh server results as you type.
+- [x] Load more Source Control rows on scroll.
+- [x] Warn before opening binary files and offer a bounded read-only hex preview.
+- [x] Extract from desktop drops and **File → Open Archive**. Support ZIP, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with those codecs.
+- [x] Implement byte-range reads for local audio and video on macOS and Windows.
+- [x] Classify in-workspace SSH directory symlinks and expand them on demand.
+- [ ] Verify native file drops, media playback, language providers, and symlinks against a live SFTP server.
+- [ ] Add further archive formats, large-binary handling, Linux and SSH media streaming, and full Source Control list virtualization.
+
+### Window lifecycle, CLI, and distribution
+
+- [x] Accept `--` before dash-prefixed launch paths and support headless CLI help and version on macOS and Linux.
+- [ ] Give windows independent workspace state and route CLI open requests to the intended window.
+- [ ] Measure native process and webview behavior on each desktop OS, including task-manager grouping and resource use.
+- [ ] Prepare Chocolatey, WinGet, and Linux package repositories after installation and upgrade behavior is verified.
+
+### Provider branding, import, and runtime polish
+
+- [x] Let providers use bundled logos or locally uploaded images.
+- [x] Use the stable VS Code mark and a shared, aspect-ratio-preserving renderer in editor import.
+- [x] Load setup, AI usage, conversation history, skills, and review screens on demand. A production build's static JavaScript imports fell from 2,373,984 to 1,923,506 bytes (19%).
+- [ ] Replace the remaining fallback editor artwork.
+- [ ] Profile agent streaming and transitions, then verify resource savings on native webviews.
+- [ ] Expand extension API coverage against the compatibility inventory and real extension fixtures.
+
+### Store publishing and operations
+
+- [x] Provide a creator dashboard and admin moderation with audit records.
+- [ ] Widen the storefront and organize Creator dashboard and Administration around listing and version workflows.
+- [ ] Add scoped, revocable publishing tokens and expand version management and listing edits with moderation and audit coverage.
+- [ ] Verify upload, release, and moderation flows end to end.
 
 ## Desktop priorities
 

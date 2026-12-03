@@ -14,6 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import HighlightedCode from "./HighlightedCode";
+import Skeleton from "./ui/Skeleton";
 import { useDialogMotion } from "../lib/motion";
 import { MotionModalSurface, ModalBody, ModalHeader } from "./ui/ModalSurface";
 import { requestId as newRequestId } from "../lib/requestId";
@@ -90,13 +91,13 @@ import AIContextPicker, { AttachmentIcon } from "./AIContextPicker";
 import AIProposals from "./AIProposals";
 import AIModelPicker from "./AIModelPicker";
 import AIWorkspaceAccess from "./AIWorkspaceAccess";
-import AIUsage from "./AIUsage";
 import { native, invoke } from "../lib/native";
 import { useContextMenu } from "./ContextMenu";
-import AISkillsView from "./AISkillsView";
-import AISessionsView from "./AISessionsView";
-import AIReviewView from "./AIReviewView";
 
+const AIUsage = lazy(() => import("./AIUsage"));
+const AISkillsView = lazy(() => import("./AISkillsView"));
+const AISessionsView = lazy(() => import("./AISessionsView"));
+const AIReviewView = lazy(() => import("./AIReviewView"));
 const Reply = lazy(() => import("./AIReply"));
 
 function AIChatPanel({
@@ -631,19 +632,23 @@ function AIChatPanel({
               collisionPadding={12}
               data-escape-scope="active"
             >
-              <AISessionsView
-                canCheckpoint={Boolean(cwd)}
-                onNewChat={() => {
-                  fresh();
-                  setScreen("chat");
-                  setSessionsOpen(false);
-                }}
-                onSelectChat={(id) => {
-                  selectAIChat(id);
-                  setScreen("chat");
-                  setSessionsOpen(false);
-                }}
-              />
+              <Suspense
+                fallback={<Skeleton variant="inline" label="Loading conversations" />}
+              >
+                <AISessionsView
+                  canCheckpoint={Boolean(cwd)}
+                  onNewChat={() => {
+                    fresh();
+                    setScreen("chat");
+                    setSessionsOpen(false);
+                  }}
+                  onSelectChat={(id) => {
+                    selectAIChat(id);
+                    setScreen("chat");
+                    setSessionsOpen(false);
+                  }}
+                />
+              </Suspense>
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
@@ -705,14 +710,26 @@ function AIChatPanel({
         </div>
       </div>
 
-      {screen === "skills" && <AISkillsView sessionId={chat?.id} />}
-      {screen === "review" && (
-        <AIReviewView
-          key={`${cwd ?? ""}:${chat?.id ?? ""}`}
-          cwd={cwd}
-          onReview={onReview}
-          onApproveAll={onApproveAll}
-        />
+      {screen !== "chat" && (
+        <Suspense
+          fallback={
+            <Skeleton
+              variant="workbench"
+              label={screen === "skills" ? "Loading skills" : "Loading review"}
+            />
+          }
+        >
+          {screen === "skills" ? (
+            <AISkillsView sessionId={chat?.id} />
+          ) : (
+            <AIReviewView
+              key={`${cwd ?? ""}:${chat?.id ?? ""}`}
+              cwd={cwd}
+              onReview={onReview}
+              onApproveAll={onApproveAll}
+            />
+          )}
+        </Suspense>
       )}
       {screen === "chat" && (
         <>
@@ -1328,11 +1345,12 @@ function AIChatPanel({
       )}
       <AnimatePresence>
         {usage && (
-          <AIUsage
+          <Suspense
             key="usage"
-            providerId={chosen}
-            onClose={() => setUsage(false)}
-          />
+            fallback={<Skeleton variant="inline" label="Loading AI usage" />}
+          >
+            <AIUsage providerId={chosen} onClose={() => setUsage(false)} />
+          </Suspense>
         )}
       </AnimatePresence>
       <AnimatePresence>

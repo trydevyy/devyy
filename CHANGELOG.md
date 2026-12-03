@@ -21,6 +21,7 @@
 ### AI providers
 
 - Choose a bundled logo or upload a local PNG, JPEG, or WebP for any AI provider. The logo appears in provider settings, the model picker, and usage.
+- Setup and the AI usage, conversation history, skills, and review screens load on demand, reducing the JavaScript loaded at startup.
 
 ## v0.4.0
 
