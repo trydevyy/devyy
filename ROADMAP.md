@@ -18,7 +18,8 @@
 - [x] Extract from desktop drops and **File → Open Archive**. Support ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with those codecs.
 - [x] Implement byte-range reads for local audio and video on macOS and Windows.
 - [x] Classify in-workspace SSH directory symlinks and expand them on demand.
-- [ ] Verify native file drops, media playback, language providers, and symlinks against a live SFTP server.
+- [x] Verify C diagnostics with Apple clangd and Python completions with the Open VSX Pyright package on macOS.
+- [ ] Verify native file drops, native media playback, language providers on Windows and Linux, and symlinks against a live SFTP server.
 - [x] Add 7z extraction with bounded decoder memory and the existing extraction limits.
 - [x] Implement Linux and SSH media streaming with workspace-scoped HTTP byte ranges.
 - [ ] Verify playback and seeking in a native Linux webview and against a live SSH workspace.
@@ -37,6 +38,7 @@
 - [x] Load setup, AI usage, conversation history, skills, and review screens on demand. A production build's static JavaScript imports fell from 2,373,984 to 1,923,506 bytes (19%).
 - [ ] Replace the remaining fallback editor artwork.
 - [ ] Profile agent streaming and transitions, then verify resource savings on native webviews.
+- [x] Verify an Open VSX Everforest installation exposes its contributed theme on macOS.
 - [ ] Expand extension API coverage against the compatibility inventory and real extension fixtures.
 
 ### Store publishing and operations
@@ -47,6 +49,8 @@
 - [ ] Verify upload, release, and moderation flows end to end.
 
 ## Desktop priorities
+
+- [x] Build an ad hoc Apple Silicon v0.5.0 DMG, verify its checksum and app signature, and confirm the bundled CLI reports v0.5.0.
 
 - Validate packaged editor and installer flows on every release platform. Linux development and AppImage launches have been exercised on CachyOS with NVIDIA Wayland. Broader distribution coverage and Windows and macOS release runs remain part of the release gate.
 - Add Windows signing and macOS signing and notarization before claiming verified publisher installs.
