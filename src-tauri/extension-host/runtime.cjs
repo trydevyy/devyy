@@ -919,6 +919,8 @@ module.exports = function installRuntime(api, host) {
             throw error;
           }
         }
+        if (typeof scheme === "string" && !fileProviders.has(scheme))
+          await host.activateEvent("onFileSystem:" + scheme);
         const entry = fileProviders.get(scheme);
         if (!entry || typeof entry.provider[key] !== "function")
           throw api.FileSystemError.Unavailable(

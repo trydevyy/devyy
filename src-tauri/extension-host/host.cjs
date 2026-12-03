@@ -1419,11 +1419,46 @@ async function activate(ext, chain = new Set()) {
   });
   return ext.activation;
 }
-function matches(ext, event, includeWildcard) {
+function localizeManifest(manifest, directory) {
+  let messages;
+  try {
+    const file = fs.realpathSync(path.join(directory, "package.nls.json"));
+    if (
+      !within(fs.realpathSync(directory), file) ||
+      fs.statSync(file).size > 4 * 1024 * 1024
+    )
+      return;
+    messages = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return;
+  }
+  if (!messages || typeof messages !== "object") return;
+  function localize(value) {
+    if (
+      typeof value === "string" &&
+      value.startsWith("%") &&
+      value.endsWith("%") &&
+      value.length > 2
+    ) {
+      const key = value.slice(1, -1);
+      const entry = Object.hasOwn(messages, key) ? messages[key] : undefined;
+      if (typeof entry === "string") return entry;
+      if (typeof entry?.message === "string") return entry.message;
+    } else if (value && typeof value === "object") {
+      for (const key of Object.keys(value)) value[key] = localize(value[key]);
+    }
+    return value;
+  }
+  for (const key of ["displayName", "description", "contributes"]) {
+    if (Object.hasOwn(manifest, key)) manifest[key] = localize(manifest[key]);
+  }
+}
+function matches(ext, event) {
   const c = ext.manifest.contributes || {};
   return (
     ext.manifest.activationEvents?.some(
-      (e) => e === event || (includeWildcard && e === "*"),
+      (e) =>
+        e === event || (e === "onLanguage" && event.startsWith("onLanguage:")),
     ) ||
     (event.startsWith("onLanguage:") &&
       c.languages?.some((l) => "onLanguage:" + l.id === event)) ||
@@ -1435,14 +1470,14 @@ function matches(ext, event, includeWildcard) {
         .some((v) => "onView:" + v.id === event))
   );
 }
-async function activateEvent(event, includeWildcard = true) {
+async function activateEvent(event) {
   const result = await Promise.allSettled(
     [...extensions.values()]
       .filter(
         (ext) =>
           !ext.active &&
           ext !== current() &&
-          matches(ext, event, includeWildcard),
+          matches(ext, event),
       )
       .map((ext) => activate(ext)),
   );
@@ -1536,6 +1571,7 @@ const methods = {
         });
         continue;
       }
+      localizeManifest(manifest, item.installPath);
       const ext = {
         id: item.id.toLowerCase(),
         path: item.installPath,
@@ -1567,6 +1603,7 @@ const methods = {
     return snapshot();
   },
   async activateWorkspace() {
+    await activateEvent("*");
     await activateEvent("onStartupFinished");
     await checkWorkspaceContents();
     return snapshot();
@@ -1586,7 +1623,8 @@ const methods = {
   },
   status: snapshot,
   activateLanguage: async ({ language }) => {
-    await activateEvent("onLanguage:" + language, false);
+    if (typeof language === "string" && language)
+      await activateEvent("onLanguage:" + language);
     return snapshot();
   },
   readConfiguration: () => ({

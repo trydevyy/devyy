@@ -544,6 +544,39 @@ test(
     });
   },
 );
+test("wildcard startup precedes startup-finished while generic language activation waits for a document", async (t) => {
+  const f = await fixture(t);
+  const wildcard = await f.extension(
+    "wildcard-startup",
+    { activationEvents: ["*"] },
+    "exports.activate = async () => { await new Promise(resolve => setTimeout(resolve, 30)); };",
+  );
+  const startup = await f.extension(
+    "after-startup",
+    { activationEvents: ["onStartupFinished"] },
+    "exports.activate = () => { if (!require('vscode').extensions.getExtension('test.wildcard-startup').isActive) throw Error('wildcard still starting'); };",
+  );
+  const language = await f.extension(
+    "any-language",
+    { activationEvents: ["onLanguage"], displayName: "%displayName%" },
+    "exports.activate = (ctx) => require('vscode').commands.registerCommand('test.localized', () => ctx.extension.packageJSON.displayName);",
+  );
+  await writeFile(path.join(language.installPath, "package.nls.json"), JSON.stringify({
+    displayName: { message: "Any language" },
+  }));
+  const idle = await f.request("initialize", {
+    storageRoot: f.root,
+    extensions: [wildcard, startup, language],
+    deferWorkspaceActivation: true,
+  });
+  assert.deepEqual(idle.map(({ status }) => status), ["idle", "idle", "idle"]);
+  const started = await f.request("activateWorkspace");
+  assert.deepEqual(started.map(({ status }) => status), ["active", "active", "idle"]);
+  const opened = await f.request("activateLanguage", { language: "python" });
+  assert.deepEqual(opened.map(({ status }) => status), ["active", "active", "active"]);
+  assert.equal(await f.request("command", { id: "test.localized" }), "Any language");
+});
+
 test(
   "workspaceContains activates matching projects once and isolates failures",
   { timeout: 15000 },
@@ -1085,6 +1118,23 @@ test(
     await work;
   },
 );
+
+test("custom filesystem requests activate the provider for their URI scheme", async (t) => {
+  const f = await fixture(t);
+  const extension = await f.extension(
+    "lazy-filesystem",
+    { activationEvents: ["onFileSystem:fixture"] },
+    "exports.activate = () => require('vscode').workspace.registerFileSystemProvider('fixture', { readFile: () => Buffer.from('from lazy provider') });",
+  );
+  const initial = await f.request("initialize", {
+    storageRoot: f.root,
+    extensions: [extension],
+  });
+  assert.equal(initial[0].status, "idle");
+  const document = await f.request("readDocument", { uri: "fixture:/test.txt" });
+  assert.equal(document.text, "from lazy provider");
+  assert.equal((await f.request("status"))[0].status, "active");
+});
 
 test(
   "custom filesystems, content updates, CRLF positions and hidden tab inventory match document APIs",

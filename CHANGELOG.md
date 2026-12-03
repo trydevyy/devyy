@@ -19,6 +19,7 @@
 - The editor import screen uses the current stable VS Code mark and sizes imported editor logos consistently.
 - Open a separate editor workspace with **File → New Window** or `devyy --new-window PATH`. The two windows run in separate processes.
 - Extensions waiting for a project marker can activate when the workbench creates it or an extension applies a file creation or rename.
+- Extension labels resolve default `package.nls.json` strings. The host supports generic language activation and activates custom filesystem providers when their URI scheme is first used.
 
 ### AI providers
 

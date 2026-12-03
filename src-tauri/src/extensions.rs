@@ -107,8 +107,43 @@ fn read_value(path: &Path) -> Result<Value, String> {
     let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
     json5::from_str(data.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
 }
+fn localize_manifest_value(value: &mut Value, messages: &Value) {
+    match value {
+        Value::String(text) => {
+            if let Some(key) = text
+                .strip_prefix('%')
+                .and_then(|text| text.strip_suffix('%'))
+                .filter(|key| !key.is_empty())
+            {
+                let message = &messages[key];
+                if let Some(translation) = message.as_str().or_else(|| message["message"].as_str())
+                {
+                    *text = translation.to_owned();
+                }
+            }
+        }
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| localize_manifest_value(value, messages)),
+        Value::Object(values) => values
+            .values_mut()
+            .for_each(|value| localize_manifest_value(value, messages)),
+        _ => {}
+    }
+}
+
 fn manifest(base: &Path) -> Result<InstalledExtension, String> {
-    let value = read_value(&base.join("package.json"))?;
+    let mut value = read_value(&base.join("package.json"))?;
+    if let Ok(messages) = asset(base, "package.nls.json").and_then(|text| {
+        json5::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+            .map_err(|error| error.to_string())
+    }) {
+        for key in ["displayName", "description", "contributes"] {
+            if let Some(field) = value.get_mut(key) {
+                localize_manifest_value(field, &messages);
+            }
+        }
+    }
     let publisher = value["publisher"]
         .as_str()
         .ok_or("Missing extension publisher")?;
@@ -807,6 +842,33 @@ mod tests {
         }
         zip.finish().unwrap().into_inner()
     }
+    #[test]
+    fn manifest_resolves_default_package_localization() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        fs::write(
+            base.join("package.json"),
+            r#"{
+            "name": "language", "publisher": "test", "version": "1.0.0",
+            "displayName": "%displayName%", "description": "%untranslated%",
+            "contributes": {"commands": [{"command": "test.command", "title": "%command.title%"}]}
+        }"#,
+        )
+        .unwrap();
+        fs::write(
+            base.join("package.nls.json"),
+            r#"{
+            "displayName": "Test language", "command.title": {"message": "Run test"}
+        }"#,
+        )
+        .unwrap();
+        let extension = manifest(base).unwrap();
+        assert_eq!(extension.id, "test.language");
+        assert_eq!(extension.name, "Test language");
+        assert_eq!(extension.description, "%untranslated%");
+        assert_eq!(extension.contributes["commands"][0]["title"], "Run test");
+    }
+
     #[test]
     fn package_relationships_are_exposed_and_validated() {
         let directory = tempfile::tempdir().unwrap();
