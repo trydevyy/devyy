@@ -1730,7 +1730,7 @@ export default function App() {
         filters: [
           {
             name: "Archives",
-            extensions: ["zip", "tar", "gz", "tgz", "zst", "tzst", "bz2", "tbz2", "xz", "txz"],
+            extensions: ["zip", "7z", "tar", "gz", "tgz", "zst", "tzst", "bz2", "tbz2", "xz", "txz"],
           },
         ],
       });

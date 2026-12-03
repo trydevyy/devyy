@@ -5,6 +5,10 @@ use std::{
 };
 use tauri::http::{header, Request, Response, StatusCode};
 
+#[path = "media_http.rs"]
+mod media_http;
+pub use media_http::MediaServer;
+
 const CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 
 pub fn content_type(path: &Path) -> Option<&'static str> {
@@ -33,13 +37,13 @@ pub fn workspace_key(base: &Path) -> String {
     ))
 }
 
-fn range(value: &str, len: u64) -> Option<(u64, u64)> {
+fn range(value: &str, len: u64, max_bytes: u64) -> Option<(u64, u64)> {
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
     if len == 0 {
         return None;
     }
     let (start, end) = if start.is_empty() {
-        let count = end.parse::<u64>().ok()?.min(CHUNK_BYTES);
+        let count = end.parse::<u64>().ok()?.min(max_bytes);
         if count == 0 {
             return None;
         }
@@ -53,7 +57,7 @@ fn range(value: &str, len: u64) -> Option<(u64, u64)> {
         };
         (start, end)
     };
-    (start <= end && start < len).then(|| (start, end.min(start.saturating_add(CHUNK_BYTES - 1))))
+    (start <= end && start < len).then(|| (start, end.min(start.saturating_add(max_bytes - 1))))
 }
 
 pub fn response(base: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -95,7 +99,10 @@ fn serve(base: &Path, request: &Request<Vec<u8>>) -> Result<Response<Vec<u8>>, S
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let requested = request.headers().get(header::RANGE);
     let bounds = match requested {
-        Some(value) => value.to_str().ok().and_then(|value| range(value, len)),
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|value| range(value, len, CHUNK_BYTES)),
         None if len > CHUNK_BYTES && !head => Some((0, CHUNK_BYTES - 1)),
         None => None,
     };
@@ -158,9 +165,12 @@ mod tests {
 
     #[test]
     fn rejects_invalid_and_caps_long_ranges() {
-        assert_eq!(range("bytes=9999-", 10), None);
-        assert_eq!(range("bytes=0-1,4-5", 10), None);
-        assert_eq!(range("bytes=-3", 10), Some((7, 9)));
-        assert_eq!(range("bytes=1-", CHUNK_BYTES * 3), Some((1, CHUNK_BYTES)));
+        assert_eq!(range("bytes=9999-", 10, CHUNK_BYTES), None);
+        assert_eq!(range("bytes=0-1,4-5", 10, CHUNK_BYTES), None);
+        assert_eq!(range("bytes=-3", 10, CHUNK_BYTES), Some((7, 9)));
+        assert_eq!(
+            range("bytes=1-", CHUNK_BYTES * 3, CHUNK_BYTES),
+            Some((1, CHUNK_BYTES))
+        );
     }
 }

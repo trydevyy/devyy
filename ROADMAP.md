@@ -15,12 +15,13 @@
 - [x] Keep language-specific completions alongside Devyy suggestions and refresh server results as you type.
 - [x] Virtualize staged and working-tree change lists, keeping nearby rows and the focused row mounted.
 - [x] Open binary and oversized editor files in an opt-in, read-only hex viewer with bounded pages and byte-offset navigation.
-- [x] Extract from desktop drops and **File → Open Archive**. Support ZIP, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with those codecs.
+- [x] Extract from desktop drops and **File → Open Archive**. Support ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with those codecs.
 - [x] Implement byte-range reads for local audio and video on macOS and Windows.
 - [x] Classify in-workspace SSH directory symlinks and expand them on demand.
 - [ ] Verify native file drops, media playback, language providers, and symlinks against a live SFTP server.
-- [ ] Add further archive formats.
-- [ ] Implement Linux and SSH media streaming.
+- [x] Add 7z extraction with bounded decoder memory and the existing extraction limits.
+- [x] Implement Linux and SSH media streaming with workspace-scoped HTTP byte ranges.
+- [ ] Verify playback and seeking in a native Linux webview and against a live SSH workspace.
 
 ### Window lifecycle, CLI, and distribution
 
@@ -335,7 +336,7 @@ Certain VSX extensions bundle compiled C/C++ or Rust native Node modules (`.node
 
 - Ignored files remain visible in the explorer. Generated folders are listed immediately and expanded on demand; `.git` internals stay hidden. Search retains its separate ignore-aware behavior.
 - Image tabs support PNG, JPEG, SVG, WebP, GIF, ICO, BMP and AVIF with fit/zoom and SVG source switching. Images use inert image elements rather than executing SVG markup.
-- Audio/video tabs support common browser media containers. Codec availability depends on the platform webview. Image reads are capped at 8 MiB. Local audio/video previews on macOS and Windows support bounded byte ranges. Linux and SSH use inline previews capped at 32 MiB. PDFs, hex editing and dedicated notebook rendering remain outstanding.
+- Audio/video tabs support common browser media containers. Codec availability depends on the platform webview. Image reads are capped at 8 MiB. Local audio/video previews on macOS and Windows support bounded byte ranges. Linux and SSH use a workspace-scoped loopback stream with byte-range support. Native Linux and live SSH playback still need verification. PDFs, hex editing and dedicated notebook rendering remain outstanding.
 
 ## Editor features beyond extension APIs
 

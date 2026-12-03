@@ -104,6 +104,7 @@ pub fn run() {
         .manage(ai::agent::AccessState::default())
         .manage(extension_secrets::ExtensionSecrets::default())
         .manage(workspace::Workspace::default())
+        .manage(media::MediaServer::default())
         .manage(associations::OpenTargets::default())
         .manage(terminal::Terminals::default())
         .manage(lsp::LanguageServers::default())

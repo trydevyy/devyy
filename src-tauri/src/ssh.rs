@@ -644,6 +644,15 @@ impl SshWorkspace {
         self.read_at(&self.checked(path).await?, max).await
     }
 
+    pub(crate) async fn open_media(&self, path: &str) -> Result<russh_sftp::client::fs::File> {
+        let path = self.checked(path).await?;
+        let metadata = self.files.metadata(&path).await.map_err(message)?;
+        if !metadata.is_regular() {
+            return Err("Only regular files can be previewed".into());
+        }
+        self.files.open(path).await.map_err(message)
+    }
+
     pub async fn binary_page(
         &self,
         path: &str,

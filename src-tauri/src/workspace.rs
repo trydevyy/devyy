@@ -780,36 +780,40 @@ fn preview_image(base: &Path, path: &str) -> Result<String, String> {
 #[tauri::command]
 pub async fn read_preview_media(
     path: String,
+    app: tauri::AppHandle,
     state: State<'_, Workspace>,
+    server: State<'_, crate::media::MediaServer>,
 ) -> Result<String, String> {
     let base = root(&state)?;
-    let mime = crate::media::content_type(Path::new(&path)).ok_or("Unsupported media format")?;
+    crate::media::content_type(Path::new(&path)).ok_or("Unsupported media format")?;
     if let Some(ssh) = crate::ssh::workspace(&base) {
-        return Ok(format!(
-            "data:{mime};base64,{}",
-            STANDARD.encode(ssh.bytes(&path, 32 * 1024 * 1024).await?)
-        ));
+        use tokio::io::AsyncWriteExt;
+        ssh.open_media(&path)
+            .await?
+            .shutdown()
+            .await
+            .map_err(|error| error.to_string())?;
+        return server.url(app, &base, &path).await;
     }
-    background(move || {
-        let full = resolve(&base, &path, false)?;
-        if cfg!(any(target_os = "windows", target_os = "macos")) && full.is_file() {
-            return Ok(format!(
-                "devyy-media:{}/{}",
-                crate::media::workspace_key(&base),
-                path
-            ));
+
+    let checked_base = base.clone();
+    let checked_path = path.clone();
+    background(move || -> Result<(), String> {
+        let full = resolve(&checked_base, &checked_path, false)?;
+        if !full.is_file() {
+            return Err("Only regular files can be previewed".into());
         }
-        let file = fs::File::open(full).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(32 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() > 32 * 1024 * 1024 {
-            return Err("Media exceeds the 32 MiB preview limit".into());
-        }
-        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+        Ok(())
     })
-    .await?
+    .await??;
+    if cfg!(target_os = "linux") {
+        return server.url(app, &base, &path).await;
+    }
+    Ok(format!(
+        "devyy-media:{}/{}",
+        crate::media::workspace_key(&base),
+        path
+    ))
 }
 
 #[cfg(test)]

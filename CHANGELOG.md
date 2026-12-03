@@ -12,9 +12,9 @@
 - Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
 - Source Control renders only nearby staged and working-tree rows in large change lists.
 - Binary and oversized editor files open to a warning with an optional read-only hex viewer. Browse 4 KiB pages or jump to a byte offset without reading the whole file.
-- Drop ZIP, TAR, GZIP, Zstandard, BZIP2, XZ, or compressed TAR archives onto Devyy, or choose **File → Open Archive**. An open local project gets a new subfolder. From the welcome screen, Devyy extracts beside the archive and opens the extracted folder.
+- Drop ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, XZ, or compressed TAR archives onto Devyy, or choose **File → Open Archive**. An open local project gets a new subfolder. From the welcome screen, Devyy extracts beside the archive and opens the extracted folder.
 - The macOS and Linux editor executable supports `--help` and `--version` without opening a window. Desktop launch arguments accept dash-prefixed filenames after `--`.
-- Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews keep the existing 32 MiB inline limit.
+- Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews stream in bounded buffers, with seeking and support for files over 32 MiB.
 - Extension commands that open Settings can filter by extension ID or setting name. A single matching extension opens its controls automatically.
 - The editor import screen uses the current stable VS Code mark and sizes imported editor logos consistently.
 

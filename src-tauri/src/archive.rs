@@ -100,6 +100,59 @@ fn unpack(file: File, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn unpack_7z(file: File, destination: &Path) -> Result<(), String> {
+    use sevenz_rust2::{ArchiveReader, Password};
+
+    let mut archive =
+        ArchiveReader::new_with_memory_limit(file, Password::empty(), 128 * 1024).map_err(error)?;
+    archive.set_thread_count(1);
+    let entries = &archive.archive().files;
+    if entries.len() > MAX_ENTRIES {
+        return Err(error("the archive has more than 20,000 entries"));
+    }
+    let mut seen = HashSet::new();
+    let mut expanded = 0;
+    for entry in entries {
+        let unix_type = (entry.windows_attributes >> 16) & 0o170000;
+        if entry.is_anti_item
+            || entry.windows_attributes & 0x400 != 0
+            || !matches!(unix_type, 0 | 0o100000 | 0o040000)
+        {
+            return Err(error("links and special entries are unsupported"));
+        }
+        let name = entry.name.trim_end_matches('/');
+        entry_path(name)?;
+        if !seen.insert(name.to_lowercase()) {
+            return Err(error("the archive contains duplicate paths"));
+        }
+        if entry.is_directory && entry.size != 0 {
+            return Err(error("a directory entry contains file data"));
+        }
+        if entry.size > MAX_EXPANDED - expanded {
+            return Err(error("the extracted contents exceed 1 GiB"));
+        }
+        expanded += entry.size;
+    }
+    archive
+        .for_each_entries(|entry, reader| {
+            let output = destination.join(entry.name.trim_end_matches('/'));
+            if entry.is_directory {
+                fs::create_dir_all(output)?;
+            } else {
+                fs::create_dir_all(output.parent().expect("entry has a parent"))?;
+                let mut output = File::create_new(output)?;
+                let copied = io::copy(&mut reader.take(entry.size + 1), &mut output)?;
+                if copied != entry.size {
+                    return Err(
+                        io::Error::other("an entry does not match its declared size").into(),
+                    );
+                }
+            }
+            Ok(true)
+        })
+        .map_err(error)
+}
+
 fn unpack_tar(reader: impl Read, destination: &Path) -> Result<(), String> {
     let mut archive = tar::Archive::new(reader);
     let mut total = 0;
@@ -164,11 +217,11 @@ fn extract_at(requested: &Path, workspace: Option<&Path>) -> Result<PathBuf, Str
     let lower = name.to_ascii_lowercase();
     let suffix = [
         ".tar.gz", ".tar.zst", ".tar.bz2", ".tar.xz", ".tgz", ".tzst", ".tbz2", ".txz", ".tar",
-        ".zip", ".gz", ".zst", ".bz2", ".xz",
+        ".zip", ".7z", ".gz", ".zst", ".bz2", ".xz",
     ]
     .into_iter()
     .find(|suffix| lower.ends_with(suffix))
-    .ok_or_else(|| error("supported formats are ZIP, TAR, GZIP, Zstandard, BZIP2, and XZ"))?;
+    .ok_or_else(|| error("supported formats are ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, and XZ"))?;
     let stem = &name[..name.len() - suffix.len()];
     let stem = if entry_path(stem).is_ok() {
         stem
@@ -195,6 +248,7 @@ fn extract_at(requested: &Path, workspace: Option<&Path>) -> Result<PathBuf, Str
     };
     match suffix {
         ".zip" => unpack(file, staging.path())?,
+        ".7z" => unpack_7z(file, staging.path())?,
         ".tar" => unpack_tar(file, staging.path())?,
         ".tgz" | ".tar.gz" | ".gz" => {
             unpack_compressed(Box::new(flate2::read::MultiGzDecoder::new(file)))?
@@ -293,6 +347,31 @@ mod tests {
             zip.write_all(data).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn seven_zip_extracts_files_and_rejects_traversal() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let temp = tempfile::tempdir().unwrap();
+        for (archive, entry) in [
+            ("valid.7z", "nested/readme.txt"),
+            ("invalid.7z", "../escaped.txt"),
+        ] {
+            let path = temp.path().join(archive);
+            let mut writer = ArchiveWriter::new(File::create(&path).unwrap()).unwrap();
+            writer
+                .push_archive_entry(ArchiveEntry::new_file(entry), Some(&b"hello"[..]))
+                .unwrap();
+            writer.finish().unwrap();
+            let result = extract_at(&path, None);
+            if archive == "valid.7z" {
+                assert_eq!(fs::read(result.unwrap().join(entry)).unwrap(), b"hello");
+            } else {
+                assert!(result.is_err());
+                assert!(!temp.path().join("invalid").exists());
+                assert!(!temp.path().join("escaped.txt").exists());
+            }
+        }
     }
 
     #[test]
