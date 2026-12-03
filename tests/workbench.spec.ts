@@ -543,8 +543,24 @@ test("terminal sessions keep their processes through switching, splits, resizing
     .locator("textarea")
     .focus();
   await expect(page.locator(".terminal-instance.visible")).toHaveCount(2);
+  // Reproduce the vendor stylesheet arriving after the workbench styles.
+  await page.addStyleTag({ content: ".xterm .xterm-viewport { background-color: #000; }" });
   await drag(page, "Resize terminal split", 80, 0);
   await drag(page, "Resize developer panel", 0, -80);
+  await expect
+    .poll(() =>
+      page.locator(".terminal-instance.visible .xterm-viewport").evaluateAll(
+        (viewports) =>
+          viewports.length === 2 &&
+          viewports.every((viewport) => {
+            const host = viewport.closest(".xterm-host");
+            return host &&
+              getComputedStyle(viewport).backgroundColor ===
+                getComputedStyle(host).backgroundColor;
+          }),
+      ),
+    )
+    .toBe(true);
   await page
     .getByRole("button", { name: "Toggle bottom panel", exact: true })
     .click();

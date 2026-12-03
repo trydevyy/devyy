@@ -4,7 +4,7 @@
 
 ### Editor and workbench
 
-- The terminal fits rows and columns within its padded panel during resizing and sends PTY resize requests only when the grid changes.
+- The terminal fits rows and columns within its padded panel during resizing and sends PTY resize requests only when the grid changes. Partial rows keep the terminal background when resized.
 - Explorer shows folder links as folders and loads their children on demand. This includes SSH links that point inside the workspace.
 - Application menu labels follow interface text size on Windows and Linux. macOS menu bar sizing follows system settings.
 - Context menus have more room for actions, with quieter borders and clearer grouping.

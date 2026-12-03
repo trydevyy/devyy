@@ -1690,8 +1690,8 @@ a {
   overflow: hidden;
 }
 
-/* The fitted rows can leave a partial row exposed during a resize. */
-.xterm-host .xterm-viewport {
+/* Match the pane behind partial rows even when the lazy xterm CSS loads last. */
+.xterm-host .xterm .xterm-viewport {
   background-color: var(--terminal);
   overflow: hidden;
 }
