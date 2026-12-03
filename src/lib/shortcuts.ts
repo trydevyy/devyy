@@ -18,6 +18,7 @@ export const commandInfo = [
   ["quick-open", "Quick open", "Navigation", "Mod+K"],
   ["commands", "Command palette", "Navigation", "Mod+Shift+P"],
   ["open", "Open folder", "Files", "Mod+O"],
+  ["open-archive", "Open archive", "Files", ""],
   ["new", "New file", "Files", "Mod+N"],
   ["save", "Save file", "Files", "Mod+S"],
   ["save-all", "Save all files", "Files", "Mod+Alt+S"],

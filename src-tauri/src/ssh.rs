@@ -496,7 +496,19 @@ impl SshWorkspace {
     }
 
     pub async fn directory(&self, path: &str) -> Result<Vec<Entry>> {
-        let mut entries = Vec::new();
+        Ok(self
+            .directory_rows(path)
+            .await?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect())
+    }
+
+    async fn directory_rows(&self, path: &str) -> Result<Vec<(Entry, bool)>> {
+        use futures_util::{stream, StreamExt};
+
+        let mut rows = Vec::new();
+        let mut links = Vec::new();
         for item in self
             .files
             .read_dir(self.checked(path).await?)
@@ -507,18 +519,35 @@ impl SshWorkspace {
             if relative(&name).is_err() || name == ".git" {
                 continue;
             }
-            entries.push(Entry {
+            let kind = item.file_type();
+            let entry = Entry {
                 path: if path.is_empty() {
                     name.clone()
                 } else {
                     join(path, &name)
                 },
                 name,
-                directory: item.file_type().is_dir(),
-            });
+                directory: kind.is_dir(),
+            };
+            if kind.is_symlink() {
+                links.push(entry);
+            } else {
+                rows.push((entry, false));
+            }
         }
-        entries.sort_by_cached_key(|item| (!item.directory, item.name.to_lowercase()));
-        Ok(entries)
+        let mut links = stream::iter(links)
+            .map(|mut entry| async move {
+                if let Ok(path) = self.checked(&entry.path).await {
+                    entry.directory = self.files.metadata(path).await.is_ok_and(|m| m.is_dir());
+                }
+                (entry, true)
+            })
+            .buffer_unordered(8);
+        while let Some(row) = links.next().await {
+            rows.push(row);
+        }
+        rows.sort_by_cached_key(|(entry, _)| (!entry.directory, entry.name.to_lowercase()));
+        Ok(rows)
     }
 
     pub async fn entries(&self, depth: usize, limit: usize) -> Result<Vec<Entry>> {
@@ -537,13 +566,14 @@ impl SshWorkspace {
             let reads = join_all(
                 queue
                     .drain(..count)
-                    .map(|(path, depth)| async move { (self.directory(&path).await, depth) }),
+                    .map(|(path, depth)| async move { (self.directory_rows(&path).await, depth) }),
             )
             .await;
             for (rows, depth) in reads {
-                for row in rows? {
+                for (row, is_link) in rows? {
                     if depth > 1
                         && row.directory
+                        && !is_link
                         && !matches!(
                             row.name.as_str(),
                             "node_modules"

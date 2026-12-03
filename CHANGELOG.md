@@ -5,14 +5,16 @@
 ### Editor and workbench
 
 - The terminal fits rows and columns within its padded panel during resizing and sends PTY resize requests only when the grid changes.
-- Local Explorer shows folder links as folders and loads their children on demand.
+- Explorer shows folder links as folders and loads their children on demand. This includes SSH links that point inside the workspace.
 - Application menu labels follow interface text size on Windows and Linux. macOS menu bar sizing follows system settings.
 - Context menus have more room for actions, with quieter borders and clearer grouping.
 - The Devyy marks in the main UI and the agent’s active input border follow the selected accent. Muted footer marks retain their text color.
 - Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
 - Source Control loads changes in batches as you scroll instead of splitting the list into pages.
 - Binary files open to a warning with an optional read-only hex preview of the first 4 KiB.
-- Opening a ZIP in a local project extracts it into an unused sibling folder and refreshes Explorer.
+- Open ZIP, TAR, and TAR.GZ/TGZ archives from Explorer or the File menu. Devyy extracts them beside the current local project. From the welcome screen, Devyy extracts beside the archive and opens the result as a project.
+- Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews keep the existing 32 MiB inline limit.
+- Extension commands that open Settings can filter by extension ID or setting name. A single matching extension opens its controls automatically.
 
 ## v0.4.0
 

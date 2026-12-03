@@ -11,7 +11,7 @@ const MAX_EXPANDED: u64 = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 
 fn error(cause: impl std::fmt::Display) -> String {
-    format!("Could not extract ZIP: {cause}")
+    format!("Could not extract archive: {cause}")
 }
 
 fn entry_path(name: &str) -> Result<PathBuf, String> {
@@ -100,15 +100,65 @@ fn unpack(file: File, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn extract(base: &Path, relative: &str) -> Result<String, String> {
-    let requested = crate::workspace::resolve(base, relative, false)?;
-    let parent = requested
+fn unpack_tar(reader: impl Read, destination: &Path) -> Result<(), String> {
+    let mut archive = tar::Archive::new(reader);
+    let mut total = 0;
+    let mut seen = HashSet::new();
+    for (index, entry) in archive.entries().map_err(error)?.raw(true).enumerate() {
+        if index >= MAX_ENTRIES {
+            return Err(error("the archive has more than 20,000 entries"));
+        }
+        let mut entry = entry.map_err(error)?;
+        let kind = entry.header().entry_type();
+        let name = std::str::from_utf8(&entry.path_bytes())
+            .map_err(error)?
+            .to_owned();
+        if kind.is_dir() && matches!(name.as_str(), "." | "./") && entry.size() == 0 {
+            continue;
+        }
+        let name = name.strip_prefix("./").unwrap_or(&name);
+        let relative = entry_path(name)?;
+        if !seen.insert(name.trim_end_matches('/').to_lowercase()) {
+            return Err(error("the archive contains duplicate paths"));
+        }
+        let size = entry.size();
+        if size > MAX_EXPANDED - total {
+            return Err(error("the extracted contents exceed 1 GiB"));
+        }
+        total += size;
+        let output = destination.join(relative);
+        if kind.is_dir() && size == 0 {
+            fs::create_dir_all(output).map_err(error)?;
+        } else if kind.is_file() {
+            fs::create_dir_all(output.parent().expect("entry has a parent")).map_err(error)?;
+            let mut output = File::create_new(output).map_err(error)?;
+            if io::copy(&mut entry, &mut output).map_err(error)? != size {
+                return Err(error("an entry does not match its declared size"));
+            }
+        } else {
+            return Err(error(
+                "unsupported TAR entry; only regular files and directories are accepted",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn extract_at(requested: &Path, workspace: Option<&Path>) -> Result<PathBuf, String> {
+    let parent = workspace
+        .unwrap_or(requested)
         .parent()
-        .ok_or_else(|| error("the archive has no parent folder"))?;
-    let stem = requested
-        .file_stem()
+        .ok_or_else(|| error("there is no parent folder for the extraction"))?;
+    let name = requested
+        .file_name()
         .and_then(|part| part.to_str())
-        .unwrap_or("archive");
+        .unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    let suffix = [".tar.gz", ".tgz", ".tar", ".zip"]
+        .into_iter()
+        .find(|suffix| lower.ends_with(suffix))
+        .ok_or_else(|| error("supported formats are ZIP, TAR, and TAR.GZ/TGZ"))?;
+    let stem = &name[..name.len() - suffix.len()];
     let stem = if entry_path(stem).is_ok() {
         stem
     } else {
@@ -118,10 +168,18 @@ fn extract(base: &Path, relative: &str) -> Result<String, String> {
         return Err(error("only regular archive files can be opened"));
     }
     let staging = tempfile::Builder::new()
-        .prefix(".devyy-zip-")
+        .prefix(".devyy-archive-")
         .tempdir_in(parent)
         .map_err(error)?;
-    unpack(File::open(&requested).map_err(error)?, staging.path())?;
+    let file = File::open(requested).map_err(error)?;
+    if file.metadata().map_err(error)?.len() > MAX_COMPRESSED {
+        return Err(error("the archive exceeds 512 MiB"));
+    }
+    match suffix {
+        ".zip" => unpack(file, staging.path())?,
+        ".tar" => unpack_tar(file, staging.path())?,
+        _ => unpack_tar(flate2::read::GzDecoder::new(file), staging.path())?,
+    }
 
     for index in 1..=1000 {
         let name = if index == 1 {
@@ -143,10 +201,7 @@ fn extract(base: &Path, relative: &str) -> Result<String, String> {
                     let _ = fs::remove_dir_all(&target);
                     return Err(error(cause));
                 }
-                return Ok(crate::workspace::display_path(
-                    target.strip_prefix(base).map_err(error)?,
-                )
-                .replace('\\', "/"));
+                return Ok(target);
             }
             Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(cause) => return Err(error(cause)),
@@ -156,24 +211,39 @@ fn extract(base: &Path, relative: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn extract_workspace_zip(
+pub async fn extract_workspace_archive(
     path: String,
+    absolute: bool,
+    in_workspace: bool,
     state: State<'_, crate::workspace::Workspace>,
 ) -> Result<String, String> {
-    let base = crate::workspace::root(&state)?;
-    if crate::ssh::workspace(&base).is_some() {
-        return Err("ZIP extraction is available in local workspaces.".into());
-    }
-    if !path
-        .rsplit('.')
-        .next()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-    {
-        return Err(error("choose a .zip file"));
-    }
-    tauri::async_runtime::spawn_blocking(move || extract(&base, &path))
-        .await
-        .map_err(error)?
+    let workspace = if in_workspace {
+        let base = crate::workspace::root(&state)?;
+        if crate::ssh::workspace(&base).is_some() {
+            return Err("Archive extraction is available for local workspaces.".into());
+        }
+        Some(base)
+    } else {
+        None
+    };
+    let requested = if absolute {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err(error("expected an absolute archive path"));
+        }
+        path
+    } else {
+        let base = workspace
+            .as_deref()
+            .ok_or_else(|| error("open a folder before opening a relative archive path"))?;
+        crate::workspace::resolve(base, &path, false)?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        extract_at(&requested, workspace.as_deref())
+            .map(|target| crate::workspace::display_path(&target))
+    })
+    .await
+    .map_err(error)?
 }
 
 #[cfg(test)]
@@ -198,7 +268,10 @@ mod tests {
         fs::create_dir(base.join("sample")).unwrap();
         fs::write(base.join("sample/existing"), b"keep").unwrap();
         archive(&base, &[("nested/file.txt", b"hello")]);
-        assert_eq!(extract(&base, "sample.zip").unwrap(), "sample (2)");
+        assert_eq!(
+            extract_at(&base.join("sample.zip"), None).unwrap(),
+            base.join("sample (2)")
+        );
         assert_eq!(
             fs::read(base.join("sample (2)/nested/file.txt")).unwrap(),
             b"hello"
@@ -207,11 +280,49 @@ mod tests {
     }
 
     #[test]
+    fn zip_extracts_beside_the_workspace_from_a_nested_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let workspace = base.join("project");
+        let nested = workspace.join("downloads");
+        fs::create_dir_all(&nested).unwrap();
+        archive(&nested, &[("hello.txt", b"hello")]);
+        assert_eq!(
+            extract_at(&nested.join("sample.zip"), Some(&workspace)).unwrap(),
+            base.join("sample")
+        );
+        assert_eq!(fs::read(base.join("sample/hello.txt")).unwrap(), b"hello");
+        assert!(!nested.join("sample").exists());
+    }
+
+    #[test]
+    fn gzip_tar_extracts_next_to_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let source = base.join("project.tar.gz");
+        let compressor = flate2::write::GzEncoder::new(
+            File::create(&source).unwrap(),
+            flate2::Compression::default(),
+        );
+        let mut archive = tar::Builder::new(compressor);
+        let mut header = tar::Header::new_ustar();
+        header.set_mode(0o644);
+        header.set_size(5);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, "hello.txt", &b"hello"[..])
+            .unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+        assert_eq!(extract_at(&source, None).unwrap(), base.join("project"));
+        assert_eq!(fs::read(base.join("project/hello.txt")).unwrap(), b"hello");
+    }
+
+    #[test]
     fn unsafe_entry_leaves_no_extracted_folder() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         archive(&base, &[("good.txt", b"hello"), ("../outside.txt", b"bad")]);
-        assert!(extract(&base, "sample.zip").is_err());
+        assert!(extract_at(&base.join("sample.zip"), None).is_err());
         assert_eq!(fs::read_dir(&base).unwrap().count(), 1);
     }
 

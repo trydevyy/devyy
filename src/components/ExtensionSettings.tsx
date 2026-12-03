@@ -76,9 +76,15 @@ export function matchingExtensionSettings(
   extensions: InstalledExtension[],
   query: string,
 ) {
-  const words = query.trim().toLowerCase().split(/\s+/);
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const scopes = terms
+    .filter((term) => term.startsWith("@ext:"))
+    .map((term) => term.slice("@ext:".length));
+  const words = terms.filter((term) => !term.startsWith("@ext:"));
   return extensions
     .filter((extension) => {
+      if (scopes.length && !scopes.includes(extension.id.toLowerCase()))
+        return false;
       const properties = extensionSections(extension).flatMap(
         (section) => section.properties,
       );
@@ -113,7 +119,13 @@ export default function ExtensionSettings({
     [extensions, query, extensionId],
   );
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState<{ query: string; id?: string }>();
+  const openId =
+    open?.query === query
+      ? open.id
+      : visible.length === 1
+        ? visible[0].id
+        : undefined;
   useEffect(() => {
     let current = true;
     void hostRequest<Record<string, unknown>>("readConfiguration")
@@ -148,7 +160,7 @@ export default function ExtensionSettings({
     <section className="extension-settings" aria-label="Extension settings">
       {visible.map((extension) => {
         const sections = extensionSections(extension);
-        const expanded = Boolean(extensionId) || open === extension.id;
+        const expanded = Boolean(extensionId) || openId === extension.id;
         return (
           <div
             className={
@@ -177,7 +189,7 @@ export default function ExtensionSettings({
                 aria-expanded={expanded}
                 onClick={(event) => {
                   event.preventDefault();
-                  setOpen(expanded ? undefined : extension.id);
+                  setOpen({ query, id: expanded ? undefined : extension.id });
                 }}
               >
                 <ExtensionIcon id={extension.id} path={extension.icon} />

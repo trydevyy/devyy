@@ -17,6 +17,7 @@ import Skeleton from "./ui/Skeleton";
 import ErrorToast from "./ui/ErrorToast";
 import { useEffect, useState } from "react";
 import { Code, ImageOff, Maximize, Minus, Plus } from "lucide-react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "../lib/native";
 import type { FilePreviewKind } from "../lib/filePreview";
 function MediaPreview({
@@ -48,7 +49,15 @@ function MediaPreview({
         { path },
       )
         .then((value) => {
-          if (current) setUrl(value);
+          if (current)
+            setUrl(
+              value.startsWith("devyy-media:")
+                ? convertFileSrc(
+                    value.slice("devyy-media:".length),
+                    "devyy-media",
+                  )
+                : value,
+            );
         })
         .catch((error) => {
           if (current) setError(String(error));

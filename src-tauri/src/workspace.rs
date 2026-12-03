@@ -759,11 +759,8 @@ pub async fn read_preview_media(
     state: State<'_, Workspace>,
 ) -> Result<String, String> {
     let base = root(&state)?;
+    let mime = crate::media::content_type(Path::new(&path)).ok_or("Unsupported media format")?;
     if let Some(ssh) = crate::ssh::workspace(&base) {
-        let mime = mime_guess::from_path(&path)
-            .first()
-            .filter(|mime| matches!(mime.type_().as_str(), "audio" | "video"))
-            .ok_or("Unsupported media format")?;
         return Ok(format!(
             "data:{mime};base64,{}",
             STANDARD.encode(ssh.bytes(&path, 32 * 1024 * 1024).await?)
@@ -771,24 +768,13 @@ pub async fn read_preview_media(
     }
     background(move || {
         let full = resolve(&base, &path, false)?;
-        let mime = match full
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "mp3" => "audio/mpeg",
-            "wav" => "audio/wav",
-            "ogg" => "audio/ogg",
-            "m4a" => "audio/mp4",
-            "flac" => "audio/flac",
-            "mp4" => "video/mp4",
-            "webm" => "video/webm",
-            "ogv" => "video/ogg",
-            "mov" => "video/quicktime",
-            _ => return Err("Unsupported media format".to_string()),
-        };
+        if cfg!(any(target_os = "windows", target_os = "macos")) && full.is_file() {
+            return Ok(format!(
+                "devyy-media:{}/{}",
+                crate::media::workspace_key(&base),
+                path
+            ));
+        }
         let file = fs::File::open(full).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.take(32 * 1024 * 1024 + 1)

@@ -33,6 +33,7 @@ mod graphics;
 mod language_config;
 mod lsp;
 mod menus;
+mod media;
 mod process;
 mod remote;
 mod setup_import;
@@ -82,6 +83,16 @@ pub fn run() {
         )
         .register_uri_scheme_protocol("devyy-extension", |context, request| {
             extension_host::webview_response(context.app_handle(), &request)
+        })
+        .register_asynchronous_uri_scheme_protocol("devyy-media", |context, request, responder| {
+            let base = workspace::root(&context.app_handle().state::<workspace::Workspace>());
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = match base {
+                    Ok(base) => media::response(&base, &request),
+                    Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+                };
+                responder.respond(response);
+            });
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -219,7 +230,7 @@ pub fn run() {
             graphics::set_hardware_acceleration,
             workspace::read_preview_image,
             workspace::read_binary_preview,
-            archive::extract_workspace_zip,
+            archive::extract_workspace_archive,
             workspace::read_preview_media,
             menus::set_menu_shortcuts,
             workspace::open_workspace,

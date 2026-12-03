@@ -30,7 +30,7 @@ import { isEnvFile } from "./lib/envPrivacy";
 import { filePreviewKind } from "./lib/filePreview";
 import RunPanel from "./components/RunPanel";
 import { activeSurface, restoreFocus } from "./lib/focus";
-import { resolveOpenTarget } from "./lib/openTargets";
+import { isArchivePath, resolveOpenTarget } from "./lib/openTargets";
 import {
   setAIProposalStatus,
   getPendingAIProposals,
@@ -66,6 +66,7 @@ import {
   ArrowUpRight,
   Download,
   Asterisk,
+  PackageOpen,
   Copy,
   Eye,
   Columns2,
@@ -1437,6 +1438,11 @@ export default function App() {
   async function handleExternalFileDrop(file: File) {
     try {
       const rawPath = (file as any).path as string | undefined;
+      if (isArchivePath(file.name)) {
+        if (native && rawPath) await openArchive(rawPath, true);
+        else notify("Use Open an archive to select this file in the desktop app.");
+        return;
+      }
       const root = wsRef.current.root;
       if (root && root !== "demo" && rawPath && rawPath.startsWith(root)) {
         const rel = rawPath.slice(root.length).replace(/^[/\\]+/, "");
@@ -1686,45 +1692,58 @@ export default function App() {
       });
   }
   const extractingArchives = useRef(new Set<string>());
+  async function openArchive(path: string, absolute: boolean) {
+    const root = wsRef.current.root;
+    const generation = workspaceOpenRequest.current;
+    const key = `${absolute ? "" : root}\0${path}`;
+    if (extractingArchives.current.has(key)) return;
+    if (!native) {
+      notify("Open this archive in the desktop app to extract it.");
+      return;
+    }
+    extractingArchives.current.add(key);
+    const request = ++fileOpenRequest.current;
+    setOpeningFile(true);
+    try {
+      const folder = await invoke<string>("extract_workspace_archive", {
+        path,
+        absolute,
+        inWorkspace: root !== "demo",
+      });
+      if (root === "demo" && generation === workspaceOpenRequest.current) {
+        await openFolder(folder);
+      }
+      showToast.success(`Extracted to ${folder}`);
+    } catch (error) {
+      notify(error);
+    } finally {
+      extractingArchives.current.delete(key);
+      if (request === fileOpenRequest.current) setOpeningFile(false);
+    }
+  }
+
+  async function chooseArchive() {
+    try {
+      const path = await open({
+        multiple: false,
+        title: "Open an archive",
+        filters: [
+          { name: "Archives", extensions: ["zip", "tar", "gz", "tgz"] },
+        ],
+      });
+      if (typeof path === "string") await openArchive(path, true);
+    } catch (error) {
+      notify(error);
+    }
+  }
+
   async function openFile(path: string, line?: number, initial = false) {
+    if (isArchivePath(path)) return openArchive(path, false);
     const root = wsRef.current.root;
     const workspaceRequest = workspaceOpenRequest.current;
-    const archiveKey =
-      root !== "demo" && !wsRef.current.remotePath && /\.zip$/i.test(path)
-        ? `${root}\0${path}`
-        : undefined;
-    if (archiveKey && extractingArchives.current.has(archiveKey)) return;
     const request = ++fileOpenRequest.current;
     setOpeningFile(false);
     try {
-      if (archiveKey) {
-        extractingArchives.current.add(archiveKey);
-        setOpeningFile(true);
-        try {
-          const folder = await invoke<string>("extract_workspace_zip", {
-            path,
-          });
-          if (workspaceRequest === workspaceOpenRequest.current) {
-            await refresh();
-            if (workspaceRequest === workspaceOpenRequest.current) {
-              const parts = folder.split("/");
-              setExpandedFolders(
-                (current) =>
-                  new Set([
-                    ...current,
-                    ...parts.map((_, index) =>
-                      parts.slice(0, index + 1).join("/"),
-                    ),
-                  ]),
-              );
-            }
-          }
-          showToast.success(`Extracted to ${folder}`);
-        } finally {
-          extractingArchives.current.delete(archiveKey);
-        }
-        return;
-      }
       let existing = tabsRef.current.find((t) => t.path === path);
       if (!existing) {
         let previewKind = filePreviewKind(path);
@@ -3990,6 +4009,7 @@ export default function App() {
     "quick-open": () => setPalette("files"),
     commands: () => setPalette("commands"),
     open: () => void openFolder(),
+    "open-archive": () => void chooseArchive(),
     new: () => void newItem(false),
     save: () => {
       if (!diffActive) void save();
@@ -4502,6 +4522,10 @@ export default function App() {
                 workspaceWaiters.current.push(resolve),
               );
             if (disposed) return;
+            if (!target.directory && isArchivePath(target.path)) {
+              await openArchive(target.path, true);
+              continue;
+            }
             const action = resolveOpenTarget(target, wsRef.current.root);
             if (action.folder && !(await openFolder(action.folder))) continue;
             if (action.file) await openFile(action.file);
@@ -5309,6 +5333,7 @@ export default function App() {
                 items: [
                   menuCommand("new"),
                   menuCommand("open"),
+                  ...(native ? [menuCommand("open-archive")] : []),
                   menuCommand("save", { separator: true }),
                   menuCommand("save-all"),
                   menuCommand("close", { separator: true }),
@@ -6358,6 +6383,11 @@ export default function App() {
                           <FolderOpen size={16} /> Open a project{" "}
                           <kbd>{mod} O</kbd>
                         </button>
+                        {native && (
+                          <button onClick={() => void chooseArchive()}>
+                            <PackageOpen size={16} /> Open an archive
+                          </button>
+                        )}
                         <button onClick={() => setPalette("files")}>
                           Find a file <ArrowUpRight size={15} />
                         </button>

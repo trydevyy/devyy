@@ -28,6 +28,9 @@ mod extensions;
 mod language_config;
 #[path = "../src/lsp.rs"]
 mod lsp;
+#[allow(dead_code)]
+#[path = "../src/media.rs"]
+mod media;
 #[path = "../src/process.rs"]
 mod process;
 #[path = "../src/ssh.rs"]

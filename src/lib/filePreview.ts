@@ -22,7 +22,12 @@ export function filePreviewKind(path: string): FilePreviewKind | undefined {
     )
   )
     return "image";
-  if (["mp3", "wav", "ogg", "m4a", "flac"].includes(extension ?? ""))
+  if (
+    ["mp3", "wav", "ogg", "oga", "opus", "m4a", "flac"].includes(
+      extension ?? "",
+    )
+  )
     return "audio";
-  if (["mp4", "webm", "ogv", "mov"].includes(extension ?? "")) return "video";
+  if (["mp4", "m4v", "mkv", "webm", "ogv", "mov"].includes(extension ?? ""))
+    return "video";
 }

@@ -20,6 +20,7 @@ async function fixture(
   lsp = false,
   dependencyTree = false,
   pendingStartup = false,
+  welcome = false,
 ) {
   await page.addInitScript(
     ({ lsp, dependencyTree, pendingStartup }) => {
@@ -73,6 +74,7 @@ async function fixture(
           },
         },
       });
+      let openTargets: { path: string; directory: boolean }[] = [];
       let dependenciesReady = false;
       let extensionHostReady = false;
       window.addEventListener("devyy-extension-host-reset", () => {
@@ -90,6 +92,10 @@ async function fixture(
           calls,
           get extensionHostReady() {
             return extensionHostReady;
+          },
+          openArchiveFromDesktop(path: string) {
+            openTargets = [{ path, directory: false }];
+            emit("devyy-open-targets", null);
           },
           loadDependencies() {
             dependenciesReady = true;
@@ -116,7 +122,12 @@ async function fixture(
               listeners.set(String(args.event), set);
               return ++serial;
             }
-            if (command === "plugin:dialog|open") return "/fixture";
+            if (command === "take_open_targets") return openTargets.splice(0);
+            if (command === "plugin:dialog|open")
+              return args.options &&
+                (args.options as { directory?: boolean }).directory
+                ? "/fixture"
+                : "/downloads/sample.zip";
             if (
               pendingStartup &&
               (command === "debug_stop" ||
@@ -125,13 +136,18 @@ async function fixture(
             )
               return new Promise(() => {});
             if (["open_workspace", "refresh_workspace"].includes(command))
-              return workspace;
+              return args.path === "/downloads/sample"
+                ? {
+                    ...workspace,
+                    root: "/downloads/sample",
+                    name: "Extracted sample",
+                  }
+                : workspace;
             if (command === "list_files") return files;
             if (command === "list_directory")
               return [{ path: "target/debug", name: "debug", directory: true }];
-            if (command === "extract_workspace_zip") {
-              files.push({ path: "sample", name: "sample", directory: true });
-              return "sample";
+            if (command === "extract_workspace_archive") {
+              return args.inWorkspace ? "/sample" : "/downloads/sample";
             }
             if (command === "read_binary_preview") return [0, 65, 255];
             if (command === "read_file" && args.path === "payload.bin")
@@ -272,6 +288,7 @@ async function fixture(
   );
   await page.goto("/");
   await page.locator("button").first().waitFor({ state: "visible" });
+  if (welcome) return;
   await page.keyboard.press(`${mod}+o`);
   await expect(page.locator('.tree-file[title="main.rs"]')).toBeVisible();
   await page.waitForFunction(
@@ -463,7 +480,7 @@ test("Codex and Claude panels open in the editor and settings render their decla
     .getByRole("region", { name: "Settings", exact: true });
   await expect(settings).toBeVisible();
   const toggle = settings.getByRole("switch", {
-    name: "chatgpt.runCodex",
+    name: "Run Codex",
     exact: true,
   });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -477,7 +494,7 @@ test("Codex and Claude panels open in the editor and settings render their decla
   });
   await expect(
     settings.getByRole("switch", {
-      name: "claudeCode.useTerminal",
+      name: "Use Terminal",
       exact: true,
     }),
   ).toBeVisible();
@@ -664,18 +681,58 @@ test("Rust Dependencies refreshes after startup and retains expanded crates", as
   ).toBeVisible();
 });
 
-test("opening a ZIP extracts it and refreshes the project tree", async ({
+test("opening a ZIP inside a project extracts it beside the workspace", async ({
   page,
 }) => {
   await fixture(page);
   await page.getByRole("button", { name: "sample.zip", exact: true }).click();
-  await expect(page.getByText("Extracted to sample")).toBeVisible();
+  await expect(page.getByText("Extracted to /sample")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "sample", exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("tab", { name: "sample.zip", exact: true }),
   ).toHaveCount(0);
+});
+
+test("choosing an archive on the welcome screen opens its extracted folder", async ({
+  page,
+}) => {
+  await fixture(page, false, false, false, true);
+  await page
+    .getByRole("button", { name: "Open an archive", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Extracted sample");
+  await expect(
+    page.getByRole("tab", { name: "sample.zip", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("a desktop archive target opens only the extracted project", async ({
+  page,
+}) => {
+  await fixture(page, false, false, false, true);
+  await page.waitForFunction(() =>
+    (window as any).surfaceFixture.calls.some(
+      ({ command }: { command: string }) => command === "take_open_targets",
+    ),
+  );
+  await page.evaluate(() =>
+    (window as any).surfaceFixture.openArchiveFromDesktop(
+      "/downloads/sample.zip",
+    ),
+  );
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Extracted sample");
+  const opened = await page.evaluate(() =>
+    (window as any).surfaceFixture.calls
+      .filter(({ command }: { command: string }) => command === "open_workspace")
+      .map(({ args }: { args: { path: string } }) => args.path),
+  );
+  expect(opened).toEqual(["/downloads/sample"]);
 });
 
 test("binary files warn before loading a read-only hex preview", async ({
