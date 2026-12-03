@@ -743,6 +743,25 @@ test("dropping an archive keeps the current project open", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("New Window invokes the independent launcher", async ({ page }) => {
+  await fixture(page);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("devyy-native-command", { detail: "new-window" }),
+    ),
+  );
+  await expect.poll(() =>
+    page.evaluate(() =>
+      (window as any).surfaceFixture.calls.filter(
+        ({ command }: { command: string }) => command === "open_new_window",
+      ).length,
+    ),
+  ).toBe(1);
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Fixture");
+});
+
 test("a desktop archive target opens only the extracted project", async ({
   page,
 }) => {

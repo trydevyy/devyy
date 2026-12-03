@@ -27,7 +27,8 @@
 ### Window lifecycle, CLI, and distribution
 
 - [x] Accept `--` before dash-prefixed launch paths and support headless CLI help and version on macOS and Linux.
-- [ ] Give windows independent workspace state and route CLI open requests to the intended window.
+- [x] Open a separate editor process with independent workspace state through **File → New Window** or `devyy --new-window PATH`. Ordinary CLI launches still target the primary instance.
+- [ ] Verify native multi-window behavior, shared preferences, and focus routing across platforms.
 - [ ] Measure native process and webview behavior on each desktop OS, including task-manager grouping and resource use.
 - [ ] Prepare Chocolatey, WinGet, and Linux package repositories after installation and upgrade behavior is verified.
 
@@ -38,6 +39,7 @@
 - [x] Load setup, AI usage, conversation history, skills, and review screens on demand. A production build's static JavaScript imports fell from 2,373,984 to 1,923,506 bytes (19%).
 - [ ] Replace the remaining fallback editor artwork.
 - [ ] Profile agent streaming and transitions, then verify resource savings on native webviews.
+- [x] Recheck `workspaceContains` after the workbench creates a local file or an extension applies a create or rename.
 - [x] Verify an Open VSX Everforest installation exposes its contributed theme on macOS.
 - [ ] Expand extension API coverage against the compatibility inventory and real extension fixtures.
 
@@ -133,7 +135,7 @@ The inventory below records available implementation paths and outstanding work.
 
 | Area                                   | Remaining work                                                                                                                                                                                                                                                                                   | Priority |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
-| Activation and packaging               | Rechecking `workspaceContains` after files are created, retrying searches that exceed their deadline, language-less selectors, wildcard activation edge cases, manifest localization, extension kind/engine/platform compatibility checks, reload/recovery tests, browser-only extension workers | P0       |
+| Activation and packaging               | Rechecking `workspaceContains` after external filesystem changes, retrying searches that exceed their deadline, language-less selectors, wildcard activation edge cases, manifest localization, extension kind/engine/platform compatibility checks, reload/recovery tests, browser-only extension workers | P0       |
 | Command system                         | Complete built-in command routing and argument semantics, command URI links with trust checks, missing provider-execution commands, progress/cancellation, enablement and accessibility across all contribution locations                                                                        | P0       |
 | LanguageClient                         | Functions returning live child processes or stream transports, full middleware and converters, dynamic feature registration, proper `$/cancelRequest`, progress/trace/error handlers, automatic restart/backoff, correct lifecycle when one of several clients stops                             | P0       |
 | LSP synchronization                    | Server-originated workspace edits, file create/rename/delete operations, watched-file registration, configuration change routing, document filters/notebook selectors, per-client server request timeouts, encoding negotiation beyond UTF-16                                                    | P0       |

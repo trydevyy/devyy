@@ -66,6 +66,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "File",
             vec![
                 ("new", "New File…"),
+                ("new-window", "New Window"),
                 ("open", "Open Folder…"),
                 ("open-archive", "Open Archive…"),
                 ("-", ""),

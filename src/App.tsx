@@ -2932,6 +2932,10 @@ export default function App() {
         } else {
           await invoke("create_file", { path, directory });
           if (workspace.root !== wsRef.current.root) return;
+          if (!directory && !workspace.remotePath)
+            void hostRequest("workspaceFilesCreated").catch((error) =>
+              log(String(error)),
+            );
           // Reveal newly created paths even if this branch is outside the search index.
           const additions = [...parents, path];
           setWorkspace((current) => {
@@ -4012,6 +4016,9 @@ export default function App() {
     "quick-open": () => setPalette("files"),
     commands: () => setPalette("commands"),
     open: () => void openFolder(),
+    "new-window": () => {
+      if (native) void invoke("open_new_window").catch(notify);
+    },
     "open-archive": () => void chooseArchive(),
     new: () => void newItem(false),
     save: () => {
@@ -5336,7 +5343,9 @@ export default function App() {
                 items: [
                   menuCommand("new"),
                   menuCommand("open"),
-                  ...(native ? [menuCommand("open-archive")] : []),
+                  ...(native
+                    ? [menuCommand("open-archive"), menuCommand("new-window")]
+                    : []),
                   menuCommand("save", { separator: true }),
                   menuCommand("save-all"),
                   menuCommand("close", { separator: true }),

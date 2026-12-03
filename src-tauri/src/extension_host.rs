@@ -398,6 +398,7 @@ pub async fn extension_host_request(
         "restart",
         "activateLanguage",
         "activateWorkspace",
+        "workspaceFilesCreated",
         "command",
         "tree",
         "treeCommand",

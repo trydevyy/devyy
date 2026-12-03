@@ -328,6 +328,42 @@ pub async fn set_all_default_apps(app: AppHandle) -> Result<serde_json::Value, S
 }
 #[derive(Default)]
 pub struct OpenTargets(pub std::sync::Mutex<Vec<String>>);
+pub fn requests_new_window(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    arguments
+        .into_iter()
+        .take_while(|argument| argument != "--")
+        .any(|argument| argument == "--new-window" || argument == "-n")
+}
+
+#[tauri::command]
+pub async fn open_new_window() -> Result<(), String> {
+    use std::process::Stdio;
+    use tokio::process::Command;
+
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let mut command = Command::new(executable);
+    #[cfg(target_os = "linux")]
+    if let Some(image) =
+        std::env::var_os("APPIMAGE").filter(|path| std::path::Path::new(path).is_file())
+    {
+        command = Command::new(image);
+        for variable in ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "LD_LIBRARY_PATH"] {
+            command.env_remove(variable);
+        }
+    }
+    let mut child = command
+        .arg("--new-window")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not open a new Devyy window: {error}"))?;
+    tauri::async_runtime::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
 pub fn launch_paths(
     arguments: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
     cwd: &std::path::Path,
@@ -412,6 +448,28 @@ pub fn take_open_targets(state: tauri::State<'_, OpenTargets>) -> Vec<OpenTarget
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_window_flag_is_recognized_only_before_the_path_separator() {
+        let arguments = |values: &[&str]| {
+            values
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
+        assert!(requests_new_window(arguments(&["--new-window", "."])));
+        assert!(requests_new_window(arguments(&[".", "-n", "--", "-draft"])));
+        assert!(!requests_new_window(arguments(&[
+            "--",
+            "--new-window",
+            "-n"
+        ])));
+        let cwd = tempfile::tempdir().unwrap();
+        assert_eq!(
+            launch_paths(["-n", "--", "-draft"], cwd.path()),
+            [cwd.path().join("-draft").to_string_lossy().into_owned()]
+        );
+    }
+
     #[test]
     fn secondary_launches_resolve_files_against_the_callers_directory() {
         let cwd = tempfile::tempdir().unwrap();

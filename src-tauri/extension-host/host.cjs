@@ -1457,6 +1457,20 @@ function snapshot() {
     error: ext.error,
   }));
 }
+async function checkWorkspaceContents() {
+  const root = workspaceRoot;
+  await require("./workspace-activation.cjs")({
+    root,
+    extensions: [...extensions.values()],
+    findFiles: api.workspace.findFiles,
+    activate: (ext) =>
+      root === workspaceRoot && extensions.get(ext.id) === ext
+        ? activate(ext)
+        : undefined,
+    report: (text) => emit("output", { name: "Extension activation", text }),
+  });
+}
+
 const methods = {
   ...runtime.methods,
   async languageServerMessage({ language, method, params, request }) {
@@ -1554,14 +1568,21 @@ const methods = {
   },
   async activateWorkspace() {
     await activateEvent("onStartupFinished");
-    await require("./workspace-activation.cjs")({
-      root: workspaceRoot,
-      extensions: [...extensions.values()],
-      findFiles: api.workspace.findFiles,
-      activate,
-      report: (text) => emit("output", { name: "Extension activation", text }),
-    });
+    await checkWorkspaceContents();
     return snapshot();
+  },
+  async workspaceFilesCreated() {
+    await checkWorkspaceContents();
+    return snapshot();
+  },
+  async fileOperations(params) {
+    const result = await runtime.methods.fileOperations(params);
+    if (params.files?.some((operation) => operation.kind === "create" || operation.kind === "rename")) {
+      void checkWorkspaceContents().catch((error) =>
+        emit("output", { name: "Extension activation", text: String(error) }),
+      );
+    }
+    return result;
   },
   status: snapshot,
   activateLanguage: async ({ language }) => {

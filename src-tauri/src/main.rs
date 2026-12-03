@@ -28,7 +28,7 @@ fn main() {
     {
         Some("-h" | "--help") => {
             println!(
-                "Usage: devyy [--] [PATH...]\n\nOpen files, folders, and archives in Devyy.\nUse -- before paths starting with a dash.\n\n  -h, --help     Show this help\n  -V, --version  Show the installed version"
+                "Usage: devyy [-n | --new-window] [--] [PATH...]\n\nOpen files, folders, and archives in Devyy.\nUse -- before paths starting with a dash.\n\n  -n, --new-window  Open paths in an independent window\n  -h, --help        Show this help\n  -V, --version     Show the installed version"
             );
             return;
         }

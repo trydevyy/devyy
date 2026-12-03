@@ -17,6 +17,8 @@
 - Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews stream in bounded buffers, with seeking and support for files over 32 MiB.
 - Extension commands that open Settings can filter by extension ID or setting name. A single matching extension opens its controls automatically.
 - The editor import screen uses the current stable VS Code mark and sizes imported editor logos consistently.
+- Open a separate editor workspace with **File → New Window** or `devyy --new-window PATH`. The two windows run in separate processes.
+- Extensions waiting for a project marker can activate when the workbench creates it or an extension applies a file creation or rename.
 
 ### AI providers
 

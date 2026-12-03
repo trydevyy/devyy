@@ -624,6 +624,32 @@ test(
     assert.equal(await f.request("command", { id: "project.count" }), 1);
   },
 );
+test("workspaceContains activates when an extension creates its project marker", async (t) => {
+  const f = await fixture(t);
+  const project = path.join(f.root, "project");
+  await mkdir(project);
+  const extension = await f.extension(
+    "late-project",
+    { activationEvents: ["workspaceContains:project.marker"] },
+    "exports.activate = () => {};",
+  );
+  const initial = await f.request("initialize", {
+    workspaceRoot: project,
+    storageRoot: f.root,
+    extensions: [extension],
+  });
+  assert.equal(initial[0].status, "idle");
+  await f.request("fileOperations", {
+    files: [{ kind: "create", uri: pathToFileURL(path.join(project, "project.marker")).href }],
+  });
+  await waitForHostEvent(
+    f,
+    (event) => event.event === "extensionStatus" &&
+      event.payload.id === extension.id &&
+      event.payload.status === "active",
+  );
+});
+
 test(
   "workspaceContains stays idle without a folder and rejects escaping paths",
   { timeout: 15000 },

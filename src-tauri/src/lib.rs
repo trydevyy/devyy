@@ -32,8 +32,8 @@ mod github;
 mod graphics;
 mod language_config;
 mod lsp;
-mod menus;
 mod media;
+mod menus;
 mod process;
 mod remote;
 mod setup_import;
@@ -56,17 +56,26 @@ pub fn run() {
     graphics::configure_before_launch();
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, cwd| {
-        associations::enqueue(
-            app,
-            associations::launch_paths(arguments.into_iter().skip(1), std::path::Path::new(&cwd)),
-        );
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-    }));
+    let standalone_window = associations::requests_new_window(std::env::args_os().skip(1));
+    #[cfg(desktop)]
+    let builder = if standalone_window {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, arguments, cwd| {
+            associations::enqueue(
+                app,
+                associations::launch_paths(
+                    arguments.into_iter().skip(1),
+                    std::path::Path::new(&cwd),
+                ),
+            );
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+    };
     #[cfg(any(windows, target_os = "macos"))]
     let builder = builder.plugin(
         tauri::plugin::Builder::<tauri::Wry>::new("native-tooltip-policy")
@@ -89,7 +98,10 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let response = match base {
                     Ok(base) => media::response(&base, &request),
-                    Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+                    Err(_) => tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .unwrap(),
                 };
                 responder.respond(response);
             });
@@ -128,7 +140,7 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             crash_report::install(app.handle());
             menus::install(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
@@ -140,11 +152,12 @@ pub fn run() {
                 let handler = process::command("xdg-mime")
                     .args(["query", "default", "x-scheme-handler/devyy"])
                     .output();
-                if app.env().appimage.is_some()
-                    || handler.is_ok_and(|response| {
-                        response.status.success()
-                            && response.stdout.iter().all(u8::is_ascii_whitespace)
-                    })
+                if !standalone_window
+                    && (app.env().appimage.is_some()
+                        || handler.is_ok_and(|response| {
+                            response.status.success()
+                                && response.stdout.iter().all(u8::is_ascii_whitespace)
+                        }))
                 {
                     let _ = app.deep_link().register_all();
                 }
@@ -225,6 +238,7 @@ pub fn run() {
             associations::set_default_app,
             associations::set_all_default_apps,
             associations::take_open_targets,
+            associations::open_new_window,
             app_info::check_updates,
             updater::install_update,
             graphics::hardware_acceleration,
