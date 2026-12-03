@@ -18,7 +18,7 @@ use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
@@ -452,31 +452,55 @@ pub async fn read_file(path: String, state: State<'_, Workspace>) -> Result<Docu
 }
 pub(crate) const BINARY_FILE: &str = "BINARY_FILE:This file is not UTF-8 text.";
 
+pub(crate) const LARGE_FILE: &str = "LARGE_FILE:This file exceeds the 5 MB editing limit.";
+pub(crate) const HEX_PAGE_SIZE: u64 = 4096;
+
+#[derive(Serialize)]
+pub struct BinaryPage {
+    pub offset: u64,
+    pub size: u64,
+    pub bytes: Vec<u8>,
+}
+
+pub(crate) fn hex_page_offset(requested: u64, size: u64) -> u64 {
+    requested.min(size.saturating_sub(1)) / HEX_PAGE_SIZE * HEX_PAGE_SIZE
+}
+
+fn read_binary_page(base: &Path, path: &str, requested: u64) -> Result<BinaryPage, String> {
+    let path = resolve(base, path, false)?;
+    if !path
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("Only regular files can be previewed".into());
+    }
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    let offset = hex_page_offset(requested, size);
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.take(HEX_PAGE_SIZE).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    Ok(BinaryPage {
+        offset,
+        size,
+        bytes,
+    })
+}
+
 #[tauri::command]
 pub async fn read_binary_preview(
     path: String,
+    offset: Option<u64>,
     state: State<'_, Workspace>,
-) -> Result<Vec<u8>, String> {
-    const PREVIEW_BYTES: u64 = 4096;
+) -> Result<BinaryPage, String> {
     let base = root(&state)?;
+    let offset = offset.unwrap_or_default();
     if let Some(ssh) = crate::ssh::workspace(&base) {
-        return ssh.prefix(&path, PREVIEW_BYTES).await;
+        return ssh.binary_page(&path, offset).await;
     }
-    background(move || {
-        let path = resolve(&base, &path, false)?;
-        if !fs::metadata(&path)
-            .map_err(|error| error.to_string())?
-            .is_file()
-        {
-            return Err("Only regular files can be previewed".into());
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .and_then(|file| file.take(PREVIEW_BYTES).read_to_end(&mut bytes))
-            .map_err(|error| error.to_string())?;
-        Ok(bytes)
-    })
-    .await?
+    background(move || read_binary_page(&base, &path, offset)).await?
 }
 
 fn read_document(base: &Path, path: &str) -> Result<Document, String> {
@@ -488,7 +512,7 @@ fn read_document(base: &Path, path: &str) -> Result<Document, String> {
         return Err("Only regular files can be opened in the text editor".into());
     }
     if metadata.len() > MAX_BYTES {
-        return Err("This file exceeds the 5 MB editing limit".into());
+        return Err(LARGE_FILE.into());
     }
     let mut content = String::with_capacity(metadata.len() as usize);
     (&mut file)
@@ -502,7 +526,7 @@ fn read_document(base: &Path, path: &str) -> Result<Document, String> {
             }
         })?;
     if content.len() as u64 > MAX_BYTES {
-        return Err("This file exceeds the 5 MB editing limit".into());
+        return Err(LARGE_FILE.into());
     }
     if content.contains('\0') {
         return Err(BINARY_FILE.into());
@@ -791,6 +815,26 @@ pub async fn read_preview_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_file_hex_pages_seek_without_loading_the_file() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let file_path = base.join("large.bin");
+        let requested = 8 * 1024 * 1024;
+        let mut file = fs::File::create(&file_path).unwrap();
+        file.seek(SeekFrom::Start(requested)).unwrap();
+        file.write_all(&[0x01, 0x02, 0xff]).unwrap();
+        assert_eq!(
+            read_document(&base, "large.bin").err().as_deref(),
+            Some(LARGE_FILE)
+        );
+        let page = read_binary_page(&base, "large.bin", u64::MAX).unwrap();
+        assert_eq!(page.offset, requested);
+        assert_eq!(page.size, requested + 3);
+        assert_eq!(page.bytes, [0x01, 0x02, 0xff]);
+    }
+
     #[test]
     fn creation_builds_missing_parents_without_overwriting_existing_entries() {
         let dir = tempfile::tempdir().unwrap();

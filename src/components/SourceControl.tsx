@@ -18,7 +18,13 @@ import { writeClipboardText } from "../lib/clipboard";
 import ErrorToast from "./ui/ErrorToast";
 import ActionMenu, { ActionMenuItem } from "./ui/ActionMenu";
 import Select from "./ui/Select";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -51,28 +57,103 @@ interface Commit {
   date: string;
   subject: string;
 }
-const changeBatchSize = 100;
+function ChangeRows({
+  changes,
+  render,
+}: {
+  changes: GitChange[];
+  render: (change: GitChange) => ReactNode;
+}) {
+  const virtual = changes.length > 100;
+  const list = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState({ start: 0, end: 40 });
+  const [focusedPath, setFocusedPath] = useState<string>();
 
-function MoreChanges({ onLoad }: { onLoad: () => void }) {
-  const button = useRef<HTMLButtonElement>(null);
-  const load = useRef(onLoad);
-  load.current = onLoad;
-  useEffect(() => {
-    const target = button.current;
-    if (!target || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) load.current();
-      },
-      { rootMargin: "160px 0px" },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
+  useLayoutEffect(() => {
+    const element = list.current;
+    const viewport = element?.closest(".sidebar-content");
+    if (!virtual || !element || !viewport) return;
+    let frame = 0;
+    const measure = () => {
+      const bounds = element.getBoundingClientRect();
+      if (!bounds.height) return;
+      const visible = viewport.getBoundingClientRect();
+      const rowHeight = bounds.height / changes.length;
+      const start = Math.min(
+        changes.length,
+        Math.max(0, Math.floor((visible.top - bounds.top) / rowHeight) - 8),
+      );
+      const end = Math.max(
+        start,
+        Math.min(
+          changes.length,
+          Math.ceil((visible.bottom - bounds.top) / rowHeight) + 8,
+        ),
+      );
+      setRange((current) =>
+        current.start === start && current.end === end
+          ? current
+          : { start, end },
+      );
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(viewport);
+    observer.observe(element);
+    if (element.parentElement) observer.observe(element.parentElement);
+    const panel = element.closest('[role="tabpanel"]');
+    if (panel) observer.observe(panel);
+    viewport.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      viewport.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [virtual, changes.length]);
+
+  if (!virtual) return <>{changes.map(render)}</>;
+  const indexes = Array.from(
+    { length: Math.max(0, Math.min(changes.length, range.end) - range.start) },
+    (_, index) => range.start + index,
+  );
+  const focused = focusedPath
+    ? changes.findIndex((change) => change.path === focusedPath)
+    : -1;
+  if (focused >= 0 && !indexes.includes(focused)) {
+    if (focused < range.start) indexes.unshift(focused);
+    else indexes.push(focused);
+  }
+
   return (
-    <button ref={button} className="setting-action" onClick={onLoad}>
-      Load more changes
-    </button>
+    <div
+      ref={list}
+      className="scm-virtual-list"
+      style={{ height: `calc(var(--scm-row-height) * ${changes.length})` }}
+    >
+      {indexes.map((index) => {
+        const change = changes[index];
+        return (
+          <div
+            className="scm-virtual-row"
+            key={change.path}
+            style={{ top: `calc(var(--scm-row-height) * ${index})` }}
+            onFocus={() => setFocusedPath(change.path)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                setFocusedPath(undefined);
+            }}
+          >
+            {render(change)}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -171,15 +252,6 @@ export default function SourceControl({
     (change) => change.worktree.trim() && change.worktree !== "!",
   );
   const incoming = state.behind ?? 0;
-  const [loadedChanges, setLoadedChanges] = useState({
-    staged: changeBatchSize,
-    working: changeBatchSize,
-  });
-  useEffect(
-    () =>
-      setLoadedChanges({ staged: changeBatchSize, working: changeBatchSize }),
-    [root, repository],
-  );
   const outgoing = state.ahead ?? 0;
   const canCommit = staged.length > 0 && !!commit.trim();
   const canPull = !!state.upstream;
@@ -192,8 +264,6 @@ export default function SourceControl({
         ? "push"
         : "commit";
   function group(changes: GitChange[], isStaged: boolean) {
-    const key = isStaged ? "staged" : "working";
-    const limit = loadedChanges[key];
     return (
       <section
         className="scm-group"
@@ -211,98 +281,87 @@ export default function SourceControl({
             {isStaged ? <Minus size={13} /> : <Plus size={13} />}
           </button>
         </div>
-        {changes.slice(0, limit).map((change) => (
-          <div
-            className="change-row"
-            key={change.path}
-            onContextMenu={(event) =>
-              menu(event, [
-                {
-                  label: "Open diff",
-                  action: () => onDiff(change.path, isStaged),
-                },
-                {
-                  label: "Open working file",
-                  disabled: modules.some(
-                    (item) => item.path === change.path && !item.initialized,
-                  ),
-                  action: () =>
-                    modules.some((item) => item.path === change.path)
-                      ? onRepository(change.path)
-                      : onOpen(change.path),
-                },
-                {
-                  label: isStaged ? "Unstage file" : "Stage file",
-                  disabled: busy,
-                  action: () => onStage(change.path, isStaged),
-                },
-                ...(!isStaged &&
-                change.index !== "?" &&
-                !modules.some((item) => item.path === change.path)
-                  ? [
-                      {
-                        label: "Discard working changes",
-                        danger: true,
-                        disabled: busy,
-                        action: () => onDiscard(change.path),
-                      },
-                    ]
-                  : []),
-              ])
-            }
-          >
-            <button
-              className="change-open"
-              title={`${change.path}${change.oldPath ? ` (from ${change.oldPath})` : ""}`}
-              onClick={() => onDiff(change.path, isStaged)}
-            >
-              <FileIcon path={change.path} size={13} />
-              <span className="change-label">
-                <strong>{filename(change.path)}</strong>
-                <small>
-                  {change.path.includes("/")
-                    ? change.path.slice(0, change.path.lastIndexOf("/"))
-                    : ""}
-                </small>
-              </span>
-              <b>{isStaged ? change.index : change.worktree}</b>
-            </button>
-            {!isStaged &&
-              change.index !== "?" &&
-              !modules.some((item) => item.path === change.path) && (
-                <button
-                  className="icon-button change-tool"
-                  aria-label={`Discard changes to ${change.path}`}
-                  disabled={busy}
-                  onClick={() => onDiscard(change.path)}
-                >
-                  <RotateCcw size={12} />
-                </button>
-              )}
-            <button
-              className="icon-button change-tool"
-              aria-label={`${isStaged ? "Unstage" : "Stage"} ${change.path}`}
-              disabled={busy}
-              onClick={() => onStage(change.path, isStaged)}
-            >
-              {isStaged ? <Minus size={13} /> : <Plus size={13} />}
-            </button>
-          </div>
-        ))}
-        {limit < changes.length && (
-          <div className="scm-change-loader">
-            <MoreChanges
-              key={limit}
-              onLoad={() =>
-                setLoadedChanges((counts) =>
-                  counts[key] === limit
-                    ? { ...counts, [key]: limit + changeBatchSize }
-                    : counts,
-                )
+        <ChangeRows
+          changes={changes}
+          render={(change) => (
+            <div
+              className="change-row"
+              key={change.path}
+              onContextMenu={(event) =>
+                menu(event, [
+                  {
+                    label: "Open diff",
+                    action: () => onDiff(change.path, isStaged),
+                  },
+                  {
+                    label: "Open working file",
+                    disabled: modules.some(
+                      (item) => item.path === change.path && !item.initialized,
+                    ),
+                    action: () =>
+                      modules.some((item) => item.path === change.path)
+                        ? onRepository(change.path)
+                        : onOpen(change.path),
+                  },
+                  {
+                    label: isStaged ? "Unstage file" : "Stage file",
+                    disabled: busy,
+                    action: () => onStage(change.path, isStaged),
+                  },
+                  ...(!isStaged &&
+                  change.index !== "?" &&
+                  !modules.some((item) => item.path === change.path)
+                    ? [
+                        {
+                          label: "Discard working changes",
+                          danger: true,
+                          disabled: busy,
+                          action: () => onDiscard(change.path),
+                        },
+                      ]
+                    : []),
+                ])
               }
-            />
-          </div>
-        )}
+            >
+              <button
+                className="change-open"
+                title={`${change.path}${change.oldPath ? ` (from ${change.oldPath})` : ""}`}
+                onClick={() => onDiff(change.path, isStaged)}
+              >
+                <FileIcon path={change.path} size={13} />
+                <span className="change-label">
+                  <strong>{filename(change.path)}</strong>
+                  <small>
+                    {change.path.includes("/")
+                      ? change.path.slice(0, change.path.lastIndexOf("/"))
+                      : ""}
+                  </small>
+                </span>
+                <b>{isStaged ? change.index : change.worktree}</b>
+              </button>
+              {!isStaged &&
+                change.index !== "?" &&
+                !modules.some((item) => item.path === change.path) && (
+                  <button
+                    className="icon-button change-tool"
+                    aria-label={`Discard changes to ${change.path}`}
+                    disabled={busy}
+                    onClick={() => onDiscard(change.path)}
+                  >
+                    <RotateCcw size={12} />
+                  </button>
+                )}
+              <button
+                className="icon-button change-tool"
+                aria-label={`${isStaged ? "Unstage" : "Stage"} ${change.path}`}
+                disabled={busy}
+                onClick={() => onStage(change.path, isStaged)}
+              >
+                {isStaged ? <Minus size={13} /> : <Plus size={13} />}
+              </button>
+            </div>
+          )}
+        />
       </section>
     );
   }

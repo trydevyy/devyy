@@ -7728,12 +7728,19 @@ body {
   margin-top: 15px;
 }
 
-.scm-change-loader {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
-  font-size: 11px;
+.scm-virtual-list {
+  --scm-row-height: max(32px, calc(22px * var(--ui-text-scale, 1) + 12px));
+  position: relative;
+}
+
+.scm-virtual-row {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.scm-virtual-row > .change-row {
+  height: var(--scm-row-height);
+  box-sizing: border-box;
 }
 
 .scm-group .section-label {
@@ -19247,6 +19254,25 @@ dialog.devyy-modal.service-dialog {
 .devyy-logo,
 .devyy-accent-mark {
   color: var(--accent);
+}
+
+.file-binary-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.file-binary-navigation label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-binary-navigation input {
+  width: 10ch;
 }
 
 .file-binary-content {

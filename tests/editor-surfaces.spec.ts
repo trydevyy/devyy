@@ -151,9 +151,16 @@ async function fixture(
               files.push({ path: "sample", name: "sample", directory: true });
               return "/fixture/sample";
             }
-            if (command === "read_binary_preview") return [0, 65, 255];
+            if (command === "read_binary_preview") {
+              const offset = Number(args.offset ?? 0);
+              return {
+                offset,
+                size: 5_000_003,
+                bytes: offset ? [66] : [0, 65, 255],
+              };
+            }
             if (command === "read_file" && args.path === "payload.bin")
-              throw "BINARY_FILE:This file is not UTF-8 text.";
+              throw "LARGE_FILE:This file exceeds the 5 MB editing limit.";
             if (command === "read_file")
               return {
                 content: String(args.path).endsWith(".svg")
@@ -761,7 +768,7 @@ test("a desktop archive target opens only the extracted project", async ({
   expect(opened).toEqual(["/downloads/sample"]);
 });
 
-test("binary files warn before loading a read-only hex preview", async ({
+test("large files warn before loading a paged hex preview", async ({
   page,
 }) => {
   await fixture(page);
@@ -775,6 +782,11 @@ test("binary files warn before loading a read-only hex preview", async ({
   await expect(preview.getByLabel("Hex preview")).toHaveText(
     "000000  00 41 ff",
   );
+  await preview.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(preview.getByLabel("Hex preview")).toHaveText("001000  42");
+  await preview.getByLabel("Byte offset").fill("8192");
+  await preview.getByRole("button", { name: "Go", exact: true }).click();
+  await expect(preview.getByLabel("Hex preview")).toHaveText("002000  42");
 });
 
 test("language-specific completions remain available alongside Devyy suggestions", async ({

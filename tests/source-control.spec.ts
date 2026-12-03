@@ -335,20 +335,37 @@ test("Source Control and branch labels fit a narrow Windows workspace", async ({
   ).toBeInViewport();
 });
 
-test("source control loads more changes as the list scrolls", async ({
+test("source control only mounts nearby rows while scrolling large change lists", async ({
   page,
 }) => {
-  await repository(page, false, { extraChanges: 205 });
+  await repository(page, false, { extraChanges: 1200 });
   const working = page.getByRole("region", { name: "Working tree changes" });
-  await expect(working.locator(".change-row")).toHaveCount(100);
-  const more = working.getByRole("button", { name: "Load more changes" });
-  await more.scrollIntoViewIfNeeded();
-  await expect(working.locator(".change-row")).toHaveCount(200);
-  await more.scrollIntoViewIfNeeded();
-  await expect(working.locator(".change-row")).toHaveCount(207);
+  const rows = working.locator(".change-row");
   await expect(
-    working.getByRole("button", { name: "Stage generated/file-204.txt" }),
+    working.getByRole("button", { name: "Stage new.txt" }),
   ).toBeVisible();
+  expect(await rows.count()).toBeLessThan(80);
+
+  await page
+    .locator(".sidebar-content")
+    .filter({ has: working })
+    .evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+  const last = working.getByRole("button", {
+    name: "Stage generated/file-1199.txt",
+  });
+  await expect(last).toBeInViewport();
+  await expect(
+    working.getByRole("button", { name: "Stage new.txt" }),
+  ).toHaveCount(0);
+  expect(await rows.count()).toBeLessThan(80);
+  await last.click();
+  await expect(
+    page.getByRole("region", { name: "Staged changes" }).getByRole("button", {
+      name: "Unstage generated/file-1199.txt",
+    }),
+  ).toHaveCount(1);
 });
 
 test("source control opens highlighted visual diffs and preserves editor buffers", async ({

@@ -1761,7 +1761,7 @@ export default function App() {
                   "read_file",
                   { path },
                 ).catch((error: unknown) => {
-                  if (!String(error).startsWith("BINARY_FILE:")) throw error;
+                  if (!/^(BINARY_FILE|LARGE_FILE):/.test(String(error))) throw error;
                   previewKind = "binary";
                   return { content: "", modified: "" };
                 });

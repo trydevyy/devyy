@@ -181,40 +181,56 @@ function MediaPreview({
   );
 }
 
+const HEX_PAGE_SIZE = 4096;
+
 function BinaryPreview({ path }: { path: string }) {
-  const [hex, setHex] = useState<string>();
+  const [page, setPage] = useState<{
+    offset: number;
+    size: number;
+    bytes: number[];
+  }>();
+  const [jump, setJump] = useState("0");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function preview() {
+  async function preview(offset = 0) {
     setBusy(true);
     setError("");
     try {
-      const bytes = await invoke<number[]>("read_binary_preview", { path });
-      const lines: string[] = [];
-      for (let offset = 0; offset < bytes.length; offset += 16) {
-        const row = bytes.slice(offset, offset + 16);
-        const values = row
-          .map((byte) => byte.toString(16).padStart(2, "0"))
-          .join(" ");
-        lines.push(`${offset.toString(16).padStart(6, "0")}  ${values}`);
-      }
-      setHex(lines.join("\n"));
+      const result = await invoke<NonNullable<typeof page>>(
+        "read_binary_preview",
+        { path, offset },
+      );
+      setPage(result);
+      setJump(String(result.offset));
     } catch (error) {
       setError(String(error));
     } finally {
       setBusy(false);
     }
   }
+  const lines: string[] = [];
+  if (page) {
+    for (let offset = 0; offset < page.bytes.length; offset += 16) {
+      const values = page.bytes
+        .slice(offset, offset + 16)
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join(" ");
+      lines.push(
+        `${(page.offset + offset).toString(16).padStart(6, "0")}  ${values}`,
+      );
+    }
+  }
+  const jumpOffset = Number(jump);
   return (
     <section className="file-preview" aria-label={`Binary preview ${path}`}>
       <header className="file-preview-toolbar">
-        <span>Binary file</span>
+        <span>Read-only hex preview</span>
       </header>
-      {hex === undefined ? (
+      {error && <ErrorToast message={error} />}
+      {!page ? (
         <div className="file-preview-error">
           <strong>This file can’t be displayed as text.</strong>
-          <p>Open a read-only hex preview of the first 4 KiB.</p>
-          {error && <ErrorToast message={error} />}
+          <p>Inspect the file in 4 KiB pages.</p>
           <button
             className="button"
             type="button"
@@ -226,9 +242,54 @@ function BinaryPreview({ path }: { path: string }) {
           </button>
         </div>
       ) : (
-        <pre className="file-binary-content" aria-label="Hex preview">
-          {hex || "Empty file"}
-        </pre>
+        <>
+          <form
+            className="file-binary-navigation"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (/^\d+$/.test(jump) && Number.isSafeInteger(jumpOffset))
+                void preview(jumpOffset);
+            }}
+          >
+            <button
+              type="button"
+              className="setting-action"
+              disabled={busy || page.offset === 0}
+              onClick={() => void preview(page.offset - HEX_PAGE_SIZE)}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="setting-action"
+              disabled={busy || page.offset + HEX_PAGE_SIZE >= page.size}
+              onClick={() => void preview(page.offset + HEX_PAGE_SIZE)}
+            >
+              Next
+            </button>
+            <label>
+              Byte offset
+              <input
+                inputMode="numeric"
+                pattern="[0-9]+"
+                required
+                value={jump}
+                onChange={(event) => setJump(event.target.value)}
+              />
+            </label>
+            <button type="submit" className="setting-action" disabled={busy}>
+              Go
+            </button>
+            <span role="status">{page.size.toLocaleString()} bytes</span>
+          </form>
+          <pre
+            key={page.offset}
+            className="file-binary-content"
+            aria-label="Hex preview"
+          >
+            {lines.join("\n") || "Empty file"}
+          </pre>
+        </>
       )}
     </section>
   );

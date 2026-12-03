@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 const TIMEOUT: Duration = Duration::from_secs(25);
 type Result<T> = std::result::Result<T, String>;
@@ -608,16 +608,34 @@ impl SshWorkspace {
     }
 
     async fn read_at(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        self.read_bounded(path, max, "This file exceeds the preview or editing limit.")
+            .await
+    }
+
+    async fn read_bounded(&self, path: &str, max: u64, limit_error: &str) -> Result<Vec<u8>> {
         let mut data = Vec::new();
         let mut file = self.files.open(path).await.map_err(message)?;
-        (&mut file)
-            .take(max + 1)
-            .read_to_end(&mut data)
-            .await
-            .map_err(message)?;
-        file.shutdown().await.map_err(message)?;
+        let read = async {
+            let metadata = file.metadata().await.map_err(message)?;
+            if !metadata.is_regular() {
+                return Err("Only regular files can be read".into());
+            }
+            if metadata.len() > max {
+                return Err(limit_error.into());
+            }
+            (&mut file)
+                .take(max + 1)
+                .read_to_end(&mut data)
+                .await
+                .map_err(message)?;
+            Ok::<_, String>(())
+        }
+        .await;
+        let close = file.shutdown().await;
+        read?;
+        close.map_err(message)?;
         if data.len() as u64 > max {
-            return Err("This file exceeds the preview or editing limit.".into());
+            return Err(limit_error.into());
         }
         Ok(data)
     }
@@ -626,24 +644,37 @@ impl SshWorkspace {
         self.read_at(&self.checked(path).await?, max).await
     }
 
-    pub async fn prefix(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+    pub async fn binary_page(
+        &self,
+        path: &str,
+        requested: u64,
+    ) -> Result<crate::workspace::BinaryPage> {
+        use crate::workspace::{hex_page_offset, BinaryPage, HEX_PAGE_SIZE};
         let path = self.checked(path).await?;
-        if !self
-            .files
-            .metadata(&path)
-            .await
-            .map_err(message)?
-            .is_regular()
-        {
+        let metadata = self.files.metadata(&path).await.map_err(message)?;
+        if !metadata.is_regular() {
             return Err("Only regular files can be previewed".into());
         }
+        let size = metadata.len();
+        let offset = hex_page_offset(requested, size);
         let mut file = self.files.open(path).await.map_err(message)?;
         let mut bytes = Vec::new();
-        let read = (&mut file).take(max).read_to_end(&mut bytes).await;
+        let read = async {
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+            (&mut file)
+                .take(HEX_PAGE_SIZE)
+                .read_to_end(&mut bytes)
+                .await
+        }
+        .await;
         let close = file.shutdown().await;
         read.map_err(message)?;
         close.map_err(message)?;
-        Ok(bytes)
+        Ok(BinaryPage {
+            offset,
+            size,
+            bytes,
+        })
     }
 
     fn stamp(data: &[u8]) -> String {
@@ -654,7 +685,10 @@ impl SshWorkspace {
     }
 
     pub async fn read(&self, path: &str) -> Result<Document> {
-        let data = self.bytes(path, 5_000_000).await?;
+        let path = self.checked(path).await?;
+        let data = self
+            .read_bounded(&path, 5_000_000, crate::workspace::LARGE_FILE)
+            .await?;
         let modified = Self::stamp(&data);
         let content =
             String::from_utf8(data).map_err(|_| crate::workspace::BINARY_FILE.to_string())?;
