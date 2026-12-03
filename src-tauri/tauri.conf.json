@@ -27,7 +27,7 @@
         "transparent": true,
         "backgroundColor": "#00000000",
         "theme": "Dark",
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ],
     "security": {

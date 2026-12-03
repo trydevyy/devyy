@@ -332,10 +332,17 @@ pub fn launch_paths(
     arguments: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
     cwd: &std::path::Path,
 ) -> Vec<String> {
+    let mut parse_options = true;
     arguments
         .into_iter()
         .map(Into::into)
-        .filter(|argument| !argument.is_empty() && !argument.to_string_lossy().starts_with('-'))
+        .filter(|argument| {
+            if parse_options && argument == "--" {
+                parse_options = false;
+                return false;
+            }
+            !argument.is_empty() && (!parse_options || !argument.to_string_lossy().starts_with('-'))
+        })
         .filter_map(|argument| {
             let path = if let Some(uri) = argument
                 .to_str()
@@ -418,6 +425,16 @@ mod tests {
         assert_eq!(targets[0], file.to_string_lossy());
         assert_eq!(targets[0], targets[1]);
     }
+    #[test]
+    fn launch_accepts_dash_prefixed_paths_after_the_option_separator() {
+        let cwd = tempfile::tempdir().unwrap();
+        assert_eq!(
+            launch_paths(["--", "-draft.txt", "--"], cwd.path()),
+            [cwd.path().join("-draft.txt"), cwd.path().join("--")]
+                .map(|path| path.to_string_lossy().into_owned())
+        );
+    }
+
     #[test]
     fn association_types_are_explicit() {
         for supported in ["rs", "mjs", "jsonc", "yml", "vue", "cpp", "ps1", "csv"] {

@@ -20,6 +20,24 @@
 mod linux_webkit;
 
 fn main() {
+    #[cfg(unix)]
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("-h" | "--help") => {
+            println!(
+                "Usage: devyy [--] [PATH...]\n\nOpen files, folders, and archives in Devyy.\nUse -- before paths starting with a dash.\n\n  -h, --help     Show this help\n  -V, --version  Show the installed version"
+            );
+            return;
+        }
+        Some("-V" | "--version") => {
+            println!("Devyy {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
+    }
     #[cfg(windows)]
     if let Some(result) = devyy_lib::updater::run_helper() {
         if let Err(error) = result {

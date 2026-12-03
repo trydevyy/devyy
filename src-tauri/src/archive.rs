@@ -144,20 +144,31 @@ fn unpack_tar(reader: impl Read, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn unpack_stream(reader: impl Read, destination: &Path) -> Result<(), String> {
+    let mut output = File::create_new(destination).map_err(error)?;
+    let copied = io::copy(&mut reader.take(MAX_EXPANDED + 1), &mut output).map_err(error)?;
+    if copied > MAX_EXPANDED {
+        return Err(error("the extracted contents exceed 1 GiB"));
+    }
+    Ok(())
+}
+
 fn extract_at(requested: &Path, workspace: Option<&Path>) -> Result<PathBuf, String> {
     let parent = workspace
-        .unwrap_or(requested)
-        .parent()
+        .or_else(|| requested.parent())
         .ok_or_else(|| error("there is no parent folder for the extraction"))?;
     let name = requested
         .file_name()
         .and_then(|part| part.to_str())
         .unwrap_or_default();
     let lower = name.to_ascii_lowercase();
-    let suffix = [".tar.gz", ".tgz", ".tar", ".zip"]
-        .into_iter()
-        .find(|suffix| lower.ends_with(suffix))
-        .ok_or_else(|| error("supported formats are ZIP, TAR, and TAR.GZ/TGZ"))?;
+    let suffix = [
+        ".tar.gz", ".tar.zst", ".tar.bz2", ".tar.xz", ".tgz", ".tzst", ".tbz2", ".txz", ".tar",
+        ".zip", ".gz", ".zst", ".bz2", ".xz",
+    ]
+    .into_iter()
+    .find(|suffix| lower.ends_with(suffix))
+    .ok_or_else(|| error("supported formats are ZIP, TAR, GZIP, Zstandard, BZIP2, and XZ"))?;
     let stem = &name[..name.len() - suffix.len()];
     let stem = if entry_path(stem).is_ok() {
         stem
@@ -175,10 +186,33 @@ fn extract_at(requested: &Path, workspace: Option<&Path>) -> Result<PathBuf, Str
     if file.metadata().map_err(error)?.len() > MAX_COMPRESSED {
         return Err(error("the archive exceeds 512 MiB"));
     }
+    let unpack_compressed = |reader: Box<dyn Read>| {
+        if matches!(suffix, ".gz" | ".zst" | ".bz2" | ".xz") {
+            unpack_stream(reader, &staging.path().join(stem))
+        } else {
+            unpack_tar(reader, staging.path())
+        }
+    };
     match suffix {
         ".zip" => unpack(file, staging.path())?,
         ".tar" => unpack_tar(file, staging.path())?,
-        _ => unpack_tar(flate2::read::GzDecoder::new(file), staging.path())?,
+        ".tgz" | ".tar.gz" | ".gz" => {
+            unpack_compressed(Box::new(flate2::read::MultiGzDecoder::new(file)))?
+        }
+        ".tbz2" | ".tar.bz2" | ".bz2" => {
+            unpack_compressed(Box::new(bzip2::read::MultiBzDecoder::new(file)))?
+        }
+        ".txz" | ".tar.xz" | ".xz" => {
+            let stream =
+                liblzma::stream::Stream::new_stream_decoder(128 * 1024 * 1024, 0).map_err(error)?;
+            unpack_compressed(Box::new(liblzma::read::XzDecoder::new_stream(file, stream)))?
+        }
+        ".tar.zst" | ".tzst" | ".zst" => {
+            let mut reader = zstd::stream::read::Decoder::new(file).map_err(error)?;
+            reader.window_log_max(27).map_err(error)?;
+            unpack_compressed(Box::new(reader))?;
+        }
+        _ => unreachable!("suffix came from the supported archive list"),
     }
 
     for index in 1..=1000 {
@@ -280,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn zip_extracts_beside_the_workspace_from_a_nested_directory() {
+    fn zip_extracts_inside_the_workspace_from_a_nested_directory() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         let workspace = base.join("project");
@@ -289,22 +323,20 @@ mod tests {
         archive(&nested, &[("hello.txt", b"hello")]);
         assert_eq!(
             extract_at(&nested.join("sample.zip"), Some(&workspace)).unwrap(),
-            base.join("sample")
+            workspace.join("sample")
         );
-        assert_eq!(fs::read(base.join("sample/hello.txt")).unwrap(), b"hello");
+        assert_eq!(
+            fs::read(workspace.join("sample/hello.txt")).unwrap(),
+            b"hello"
+        );
         assert!(!nested.join("sample").exists());
     }
 
     #[test]
-    fn gzip_tar_extracts_next_to_the_source() {
+    fn compressed_tar_extracts_next_to_the_source() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
-        let source = base.join("project.tar.gz");
-        let compressor = flate2::write::GzEncoder::new(
-            File::create(&source).unwrap(),
-            flate2::Compression::default(),
-        );
-        let mut archive = tar::Builder::new(compressor);
+        let mut archive = tar::Builder::new(Vec::new());
         let mut header = tar::Header::new_ustar();
         header.set_mode(0o644);
         header.set_size(5);
@@ -312,9 +344,48 @@ mod tests {
         archive
             .append_data(&mut header, "hello.txt", &b"hello"[..])
             .unwrap();
-        archive.into_inner().unwrap().finish().unwrap();
-        assert_eq!(extract_at(&source, None).unwrap(), base.join("project"));
-        assert_eq!(fs::read(base.join("project/hello.txt")).unwrap(), b"hello");
+        let tar = archive.into_inner().unwrap();
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut bzip = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+        let mut xz = liblzma::write::XzEncoder::new(Vec::new(), 3);
+        gzip.write_all(&tar).unwrap();
+        bzip.write_all(&tar).unwrap();
+        xz.write_all(&tar).unwrap();
+        for (name, data) in [
+            ("gzip.tar.gz", gzip.finish().unwrap()),
+            ("bzip.tar.bz2", bzip.finish().unwrap()),
+            ("xz.tar.xz", xz.finish().unwrap()),
+            (
+                "zstd.tar.zst",
+                zstd::stream::encode_all(&tar[..], 1).unwrap(),
+            ),
+        ] {
+            let source = base.join(name);
+            fs::write(&source, data).unwrap();
+            let folder = extract_at(&source, None).unwrap();
+            assert_eq!(folder, base.join(name.split('.').next().unwrap()));
+            assert_eq!(fs::read(folder.join("hello.txt")).unwrap(), b"hello");
+        }
+    }
+
+    #[test]
+    fn zstd_and_gzip_streams_extract_single_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let zstd_path = base.join("zstd.txt.zst");
+        let gzip_path = base.join("gzip.txt.gz");
+        zstd::stream::copy_encode(&b"hello"[..], File::create(&zstd_path).unwrap(), 1).unwrap();
+        let mut gzip = flate2::write::GzEncoder::new(
+            File::create(&gzip_path).unwrap(),
+            flate2::Compression::default(),
+        );
+        gzip.write_all(b"hello").unwrap();
+        gzip.finish().unwrap();
+        for (path, name) in [(zstd_path, "zstd.txt"), (gzip_path, "gzip.txt")] {
+            let folder = extract_at(&path, None).unwrap();
+            assert_eq!(folder, base.join(name));
+            assert_eq!(fs::read(folder.join(name)).unwrap(), b"hello");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 export function isArchivePath(path: string) {
-  return /\.(?:zip|tar|tgz|tar\.(?:gz|bz2|xz|zst)|7z|rar|gz|bz2|xz)$/i.test(
+  return /\.(?:zip|tar|tgz|tzst|tbz2|txz|tar\.(?:gz|bz2|xz|zst)|7z|rar|gz|bz2|xz|zst)$/i.test(
     path,
   );
 }

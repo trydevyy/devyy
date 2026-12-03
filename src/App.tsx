@@ -66,7 +66,6 @@ import {
   ArrowUpRight,
   Download,
   Asterisk,
-  PackageOpen,
   Copy,
   Eye,
   Columns2,
@@ -1710,8 +1709,9 @@ export default function App() {
         absolute,
         inWorkspace: root !== "demo",
       });
-      if (root === "demo" && generation === workspaceOpenRequest.current) {
-        await openFolder(folder);
+      if (generation === workspaceOpenRequest.current) {
+        if (root === "demo") await openFolder(folder);
+        else await refresh();
       }
       showToast.success(`Extracted to ${folder}`);
     } catch (error) {
@@ -1728,7 +1728,10 @@ export default function App() {
         multiple: false,
         title: "Open an archive",
         filters: [
-          { name: "Archives", extensions: ["zip", "tar", "gz", "tgz"] },
+          {
+            name: "Archives",
+            extensions: ["zip", "tar", "gz", "tgz", "zst", "tzst", "bz2", "tbz2", "xz", "txz"],
+          },
         ],
       });
       if (typeof path === "string") await openArchive(path, true);
@@ -5777,6 +5780,10 @@ export default function App() {
                     if (workspace.root === "demo") return;
                     try {
                       for (const file of Array.from(droppedFiles)) {
+                        if (isArchivePath(file.name)) {
+                          await handleExternalFileDrop(file);
+                          continue;
+                        }
                         const fileName = file.name;
                         const targetPath = targetDir
                           ? `${targetDir}/${fileName}`
@@ -6383,11 +6390,6 @@ export default function App() {
                           <FolderOpen size={16} /> Open a project{" "}
                           <kbd>{mod} O</kbd>
                         </button>
-                        {native && (
-                          <button onClick={() => void chooseArchive()}>
-                            <PackageOpen size={16} /> Open an archive
-                          </button>
-                        )}
                         <button onClick={() => setPalette("files")}>
                           Find a file <ArrowUpRight size={15} />
                         </button>

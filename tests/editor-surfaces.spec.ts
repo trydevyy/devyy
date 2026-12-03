@@ -93,7 +93,7 @@ async function fixture(
           get extensionHostReady() {
             return extensionHostReady;
           },
-          openArchiveFromDesktop(path: string) {
+          dropArchiveFromDesktop(path: string) {
             openTargets = [{ path, directory: false }];
             emit("devyy-open-targets", null);
           },
@@ -147,7 +147,9 @@ async function fixture(
             if (command === "list_directory")
               return [{ path: "target/debug", name: "debug", directory: true }];
             if (command === "extract_workspace_archive") {
-              return args.inWorkspace ? "/sample" : "/downloads/sample";
+              if (!args.inWorkspace) return "/downloads/sample";
+              files.push({ path: "sample", name: "sample", directory: true });
+              return "/fixture/sample";
             }
             if (command === "read_binary_preview") return [0, 65, 255];
             if (command === "read_file" && args.path === "payload.bin")
@@ -681,33 +683,57 @@ test("Rust Dependencies refreshes after startup and retains expanded crates", as
   ).toBeVisible();
 });
 
-test("opening a ZIP inside a project extracts it beside the workspace", async ({
+test("opening a ZIP inside a project extracts it into the workspace", async ({
   page,
 }) => {
   await fixture(page);
   await page.getByRole("button", { name: "sample.zip", exact: true }).click();
-  await expect(page.getByText("Extracted to /sample")).toBeVisible();
+  await expect(page.getByText("Extracted to /fixture/sample")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "sample", exact: true }),
-  ).toHaveCount(0);
+  ).toBeVisible();
   await expect(
     page.getByRole("tab", { name: "sample.zip", exact: true }),
   ).toHaveCount(0);
 });
 
-test("choosing an archive on the welcome screen opens its extracted folder", async ({
+test("the File menu command opens archives from the welcome screen", async ({
   page,
 }) => {
   await fixture(page, false, false, false, true);
-  await page
-    .getByRole("button", { name: "Open an archive", exact: true })
-    .click();
+  await expect(
+    page.getByRole("button", { name: "Open an archive", exact: true }),
+  ).toHaveCount(0);
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("--accent", "#c83296"),
+  );
+  for (const mark of [".titlebar-app > svg", ".welcome-eyebrow > svg"]) {
+    await expect(page.locator(mark)).toHaveCSS("color", "rgb(200, 50, 150)");
+  }
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("devyy-native-command", { detail: "open-archive" }),
+    ),
+  );
   await expect(
     page.getByRole("button", { name: "Choose workspace" }),
   ).toContainText("Extracted sample");
+});
+
+test("dropping an archive keeps the current project open", async ({ page }) => {
+  await fixture(page);
+  await page.evaluate(() =>
+    (window as any).surfaceFixture.dropArchiveFromDesktop(
+      "/downloads/sample.zip",
+    ),
+  );
+  await expect(page.getByText("Extracted to /fixture/sample")).toBeVisible();
   await expect(
-    page.getByRole("tab", { name: "sample.zip", exact: true }),
-  ).toHaveCount(0);
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Fixture");
+  await expect(
+    page.getByRole("button", { name: "sample", exact: true }),
+  ).toBeVisible();
 });
 
 test("a desktop archive target opens only the extracted project", async ({
@@ -720,7 +746,7 @@ test("a desktop archive target opens only the extracted project", async ({
     ),
   );
   await page.evaluate(() =>
-    (window as any).surfaceFixture.openArchiveFromDesktop(
+    (window as any).surfaceFixture.dropArchiveFromDesktop(
       "/downloads/sample.zip",
     ),
   );

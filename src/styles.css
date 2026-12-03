@@ -313,10 +313,6 @@ a {
   background: var(--hover);
 }
 
-.titlebar-app > svg {
-  color: var(--secondary);
-}
-
 .title-divider {
   height: 14px;
   width: 1px;
@@ -1969,10 +1965,6 @@ a {
   color: var(--muted);
   font-weight: 400;
   margin-bottom: 24px;
-}
-
-.welcome-eyebrow svg {
-  color: var(--accent);
 }
 
 .welcome h2 {
@@ -5916,11 +5908,6 @@ button.split-tab-indicator:hover {
 }
 
 /* Shared controls: one scale and one material across setup and preferences. */
-.titlebar-app > svg,
-.welcome-eyebrow svg {
-  color: var(--ink);
-}
-
 :root:not([data-platform="macos"]) .window-space {
   width: 14px;
 }

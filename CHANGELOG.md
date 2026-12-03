@@ -12,7 +12,8 @@
 - Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
 - Source Control loads changes in batches as you scroll instead of splitting the list into pages.
 - Binary files open to a warning with an optional read-only hex preview of the first 4 KiB.
-- Open ZIP, TAR, and TAR.GZ/TGZ archives from Explorer or the File menu. Devyy extracts them beside the current local project. From the welcome screen, Devyy extracts beside the archive and opens the result as a project.
+- Drop ZIP, TAR, GZIP, Zstandard, BZIP2, XZ, or compressed TAR archives onto Devyy, or choose **File → Open Archive**. An open local project gets a new subfolder. From the welcome screen, Devyy extracts beside the archive and opens the extracted folder.
+- The macOS and Linux editor executable supports `--help` and `--version` without opening a window. Desktop launch arguments accept dash-prefixed filenames after `--`.
 - Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews keep the existing 32 MiB inline limit.
 - Extension commands that open Settings can filter by extension ID or setting name. A single matching extension opens its controls automatically.
 
