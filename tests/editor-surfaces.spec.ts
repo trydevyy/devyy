@@ -155,8 +155,8 @@ async function fixture(
               const offset = Number(args.offset ?? 0);
               return {
                 offset,
-                size: 5_000_003,
-                bytes: offset ? [66] : [0, 65, 255],
+                size: 4097,
+                bytes: offset ? [66] : [0, 65, 255, ...Array(4093).fill(0)],
               };
             }
             if (command === "read_file" && args.path === "payload.bin")
@@ -779,14 +779,12 @@ test("large files warn before loading a paged hex preview", async ({
   await expect(preview).toContainText("This file can’t be displayed as text.");
   await expect(preview.getByLabel("Hex preview")).toHaveCount(0);
   await preview.getByRole("button", { name: "Open hex preview" }).click();
-  await expect(preview.getByLabel("Hex preview")).toHaveText(
-    "000000  00 41 ff",
-  );
-  await preview.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(preview.getByLabel("Hex preview")).toHaveText("001000  42");
-  await preview.getByLabel("Byte offset").fill("8192");
-  await preview.getByRole("button", { name: "Go", exact: true }).click();
-  await expect(preview.getByLabel("Hex preview")).toHaveText("002000  42");
+  const hex = preview.getByLabel("Hex preview");
+  await expect(hex).toContainText("000000  00 41 ff");
+  await expect(preview.getByRole("button")).toHaveCount(0);
+  await expect(preview.getByRole("textbox")).toHaveCount(0);
+  await hex.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(hex).toContainText("001000  42");
 });
 
 test("language-specific completions remain available alongside Devyy suggestions", async ({

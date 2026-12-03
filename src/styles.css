@@ -19256,25 +19256,6 @@ dialog.devyy-modal.service-dialog {
   color: var(--accent);
 }
 
-.file-binary-navigation {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.file-binary-navigation label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.file-binary-navigation input {
-  width: 10ch;
-}
-
 .file-binary-content {
   flex: 1;
   min-height: 0;

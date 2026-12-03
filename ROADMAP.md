@@ -14,7 +14,7 @@
 
 - [x] Keep language-specific completions alongside Devyy suggestions and refresh server results as you type.
 - [x] Virtualize staged and working-tree change lists, keeping nearby rows and the focused row mounted.
-- [x] Open binary and oversized editor files in an opt-in, read-only hex viewer with bounded pages and byte-offset navigation.
+- [x] Open binary and oversized editor files in an opt-in, read-only hex viewer with bounded reads as you scroll.
 - [x] Extract from desktop drops and **File → Open Archive**. Support ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, XZ, and TAR compressed with those codecs.
 - [x] Implement byte-range reads for local audio and video on macOS and Windows.
 - [x] Classify in-workspace SSH directory symlinks and expand them on demand.

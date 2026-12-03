@@ -15,7 +15,7 @@
 
 import Skeleton from "./ui/Skeleton";
 import ErrorToast from "./ui/ErrorToast";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Code, ImageOff, Maximize, Minus, Plus } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "../lib/native";
@@ -189,10 +189,13 @@ function BinaryPreview({ path }: { path: string }) {
     size: number;
     bytes: number[];
   }>();
-  const [jump, setJump] = useState("0");
+  const [chunks, setChunks] = useState<string[]>([]);
+  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function preview(offset = 0) {
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -200,27 +203,26 @@ function BinaryPreview({ path }: { path: string }) {
         "read_binary_preview",
         { path, offset },
       );
+      if (page && result.offset <= page.offset) return;
+      const lines: string[] = [];
+      for (let index = 0; index < result.bytes.length; index += 16) {
+        const values = result.bytes
+          .slice(index, index + 16)
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join(" ");
+        lines.push(
+          `${(result.offset + index).toString(16).padStart(6, "0")}  ${values}`,
+        );
+      }
+      setChunks((previous) => [...previous, lines.join("\n")]);
       setPage(result);
-      setJump(String(result.offset));
     } catch (error) {
       setError(String(error));
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
-  const lines: string[] = [];
-  if (page) {
-    for (let offset = 0; offset < page.bytes.length; offset += 16) {
-      const values = page.bytes
-        .slice(offset, offset + 16)
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join(" ");
-      lines.push(
-        `${(page.offset + offset).toString(16).padStart(6, "0")}  ${values}`,
-      );
-    }
-  }
-  const jumpOffset = Number(jump);
   return (
     <section className="file-preview" aria-label={`Binary preview ${path}`}>
       <header className="file-preview-toolbar">
@@ -230,7 +232,7 @@ function BinaryPreview({ path }: { path: string }) {
       {!page ? (
         <div className="file-preview-error">
           <strong>This file can’t be displayed as text.</strong>
-          <p>Inspect the file in 4 KiB pages.</p>
+          <p>Scroll through the file in a read-only hex viewer.</p>
           <button
             className="button"
             type="button"
@@ -242,54 +244,25 @@ function BinaryPreview({ path }: { path: string }) {
           </button>
         </div>
       ) : (
-        <>
-          <form
-            className="file-binary-navigation"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (/^\d+$/.test(jump) && Number.isSafeInteger(jumpOffset))
-                void preview(jumpOffset);
-            }}
-          >
-            <button
-              type="button"
-              className="setting-action"
-              disabled={busy || page.offset === 0}
-              onClick={() => void preview(page.offset - HEX_PAGE_SIZE)}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="setting-action"
-              disabled={busy || page.offset + HEX_PAGE_SIZE >= page.size}
-              onClick={() => void preview(page.offset + HEX_PAGE_SIZE)}
-            >
-              Next
-            </button>
-            <label>
-              Byte offset
-              <input
-                inputMode="numeric"
-                pattern="[0-9]+"
-                required
-                value={jump}
-                onChange={(event) => setJump(event.target.value)}
-              />
-            </label>
-            <button type="submit" className="setting-action" disabled={busy}>
-              Go
-            </button>
-            <span role="status">{page.size.toLocaleString()} bytes</span>
-          </form>
-          <pre
-            key={page.offset}
-            className="file-binary-content"
-            aria-label="Hex preview"
-          >
-            {lines.join("\n") || "Empty file"}
-          </pre>
-        </>
+        <pre
+          className="file-binary-content"
+          aria-label="Hex preview"
+          aria-busy={busy}
+          tabIndex={0}
+          onScroll={(event) => {
+            const view = event.currentTarget;
+            const next = page.offset + HEX_PAGE_SIZE;
+            if (
+              page.bytes.length === HEX_PAGE_SIZE &&
+              next < page.size &&
+              view.scrollHeight - view.scrollTop - view.clientHeight < 120
+            ) {
+              void preview(next);
+            }
+          }}
+        >
+          {chunks.join("\n") || "Empty file"}
+        </pre>
       )}
     </section>
   );
