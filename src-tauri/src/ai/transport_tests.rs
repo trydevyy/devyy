@@ -49,6 +49,7 @@ fn fixture_provider(kind: &str) -> Provider {
         id: "fixture".into(),
         name: "Fixture".into(),
         kind: kind.into(),
+        logo: None,
         endpoint: String::new(),
         model: "fixture-model".into(),
         executable: String::new(),
@@ -58,6 +59,41 @@ fn fixture_provider(kind: &str) -> Provider {
         enabled: true,
     }
 }
+#[test]
+fn provider_logos_accept_bundled_marks_and_bounded_pngs() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+    let encode = |width| {
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes)
+            .write_image(
+                &vec![0; width as usize * 4],
+                width,
+                1,
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+    };
+
+    let mut provider = fixture_provider("custom");
+    provider.endpoint = "http://127.0.0.1:11434/v1".into();
+    assert!(validate(&provider).is_ok());
+    for logo in ["claude".into(), encode(96)] {
+        provider.logo = Some(logo);
+        assert!(validate(&provider).is_ok());
+    }
+    for logo in [
+        "https://example.com/image.png".into(),
+        "data:image/svg+xml;base64,PHN2Zy8+".into(),
+        "data:image/png;base64,broken".into(),
+        encode(97),
+    ] {
+        provider.logo = Some(logo);
+        assert!(validate(&provider).is_err());
+    }
+}
+
 #[test]
 fn cli_model_discovery_ignores_banners_and_never_invents_models() {
     let models = cli_models("Fetching available models\nID NAME\n\x1b[32mgemini-flash\x1b[0m Gemini Flash\nanthropic/sonnet\nhttps://example.com/help\n");

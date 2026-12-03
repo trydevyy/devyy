@@ -69,6 +69,7 @@ export interface AIProvider {
     | "anthropic"
     | "custom"
     | "cli";
+  logo?: string;
   endpoint: string;
   model: string;
   executable: string;

@@ -2,7 +2,7 @@
 
 These marks identify settings imported from their respective editors. They are not Devyy branding or an endorsement.
 
-- Visual Studio Code / Insiders family: Microsoft, from `microsoft/vscode/resources/linux/code.png` (repository MIT license; Microsoft trademarks remain with Microsoft).
+- Visual Studio Code / Insiders family: Microsoft’s [stable identification mark](https://code.visualstudio.com/assets/branding/code-stable.png), resized without altering the artwork. See the [VS Code icon and name guidelines](https://code.visualstudio.com/brand). Microsoft trademarks remain with Microsoft.
 - VSCodium: `VSCodium/vscodium/icons/stable/codium_cnl.svg` (repository MIT license).
 - Zed: `zed-industries/zed/crates/zed/resources/app-icon.png` (Zed project branding; upstream repository license and trademark terms apply).
 - Cursor: the site's published `https://cursor.com/favicon.ico`, owned by Anysphere.

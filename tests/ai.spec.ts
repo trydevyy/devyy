@@ -2617,6 +2617,54 @@ test("composer supports Cmd+A select all and message queuing while running", asy
   await expect(page.locator(".ai-queued-messages")).toHaveCount(0);
 });
 
+test("provider logos can be selected, uploaded, and reset", async ({
+  page,
+}) => {
+  await fixture(page);
+  await start(page);
+  await page
+    .getByRole("button", { name: "AI provider settings", exact: true })
+    .click();
+  const provider = page.getByRole("region", {
+    name: "Local test model",
+    exact: true,
+  });
+  const providerTab = page.getByRole("tab", { name: /^Local test model/ });
+  const logo = provider.getByRole("combobox", { name: "Provider logo" });
+  const save = provider.getByRole("button", { name: "Save provider" });
+  await logo.click();
+  await page.getByRole("option", { name: "Anthropic", exact: true }).click();
+  await save.click();
+  await expect(providerTab.locator(".ai-provider-logo-claude")).toBeVisible();
+
+  await provider.getByLabel("Provider logo image").setInputFiles({
+    name: "logo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(logo).toHaveText("Uploaded image");
+  await save.click();
+  const uploaded = 'img[src^="data:image/png;base64,"]';
+  await expect(providerTab.locator(uploaded)).toBeVisible();
+
+  await page
+    .getByRole("button", { name: "Close preferences", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Choose AI model" }).locator(uploaded),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "AI provider settings", exact: true })
+    .click();
+  await logo.click();
+  await page.getByRole("option", { name: "Default", exact: true }).click();
+  await save.click();
+  await expect(providerTab.locator(".ai-provider-logo")).toHaveCount(0);
+});
+
 test("changing a provider default updates conversations that still use the old default", async ({
   page,
 }) => {

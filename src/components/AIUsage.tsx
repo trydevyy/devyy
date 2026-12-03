@@ -664,7 +664,7 @@ export default function AIUsage({
               >
                 {(tab !== "limits" || !embedded || selection === "all") && (
                   <h3>
-                    <AIProviderIcon kind={provider.kind} />
+                    <AIProviderIcon kind={provider.kind} logo={provider.logo} />
                     {provider.name}
                   </h3>
                 )}
@@ -818,7 +818,10 @@ export default function AIUsage({
                     )}
                     {identity && (
                       <div className="ai-usage-account">
-                        <AIProviderIcon kind={provider.kind} />
+                        <AIProviderIcon
+                          kind={provider.kind}
+                          logo={provider.logo}
+                        />
                         <span className="ai-usage-identity">
                           <strong>
                             {String(

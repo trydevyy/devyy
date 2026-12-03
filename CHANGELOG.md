@@ -16,6 +16,11 @@
 - The macOS and Linux editor executable supports `--help` and `--version` without opening a window. Desktop launch arguments accept dash-prefixed filenames after `--`.
 - Local audio and video previews on macOS and Windows load in bounded byte ranges. Linux and SSH previews keep the existing 32 MiB inline limit.
 - Extension commands that open Settings can filter by extension ID or setting name. A single matching extension opens its controls automatically.
+- The editor import screen uses the current stable VS Code mark and sizes imported editor logos consistently.
+
+### AI providers
+
+- Choose a bundled logo or upload a local PNG, JPEG, or WebP for any AI provider. The logo appears in provider settings, the model picker, and usage.
 
 ## v0.4.0
 

@@ -115,7 +115,9 @@ export default function AIProviders() {
               id="provider-dialog-title"
               title="Add custom provider"
               description="Connect an API endpoint or a local command."
-              icon={<AIProviderIcon kind={draft.kind} size={18} />}
+              icon={
+                <AIProviderIcon kind={draft.kind} logo={draft.logo} size={18} />
+              }
               closeLabel="Close provider form"
               onClose={() => setDraft(undefined)}
             />
@@ -231,7 +233,10 @@ export default function AIProviders() {
                           tabIndex={provider.id === chosen ? 0 : -1}
                           onClick={() => setSelected(provider.id)}
                         >
-                          <AIProviderIcon kind={provider.kind} />
+                          <AIProviderIcon
+                            kind={provider.kind}
+                            logo={provider.logo}
+                          />
                           <span>
                             <strong>{provider.name}</strong>
                             <small>

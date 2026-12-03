@@ -15,13 +15,8 @@
 
 import { useState } from "react";
 import { FileCode2 } from "lucide-react";
+import SmallImage from "./ui/SmallImage";
 
-/**
- * Identification marks for the editors Devyy can import preferences from.
- *
- * The marks are simple neutral glyphs so they stay recognisable next to the
- * upstream logos without imitating them.
- */
 const icons: Record<string, string> = {
   vscode: "vscode.png",
   "vscode-insiders": "vscode.png",
@@ -39,15 +34,14 @@ const icons: Record<string, string> = {
 };
 
 export default function IDEIcon({ id }: { id: string }) {
-  const [failed, setFailed] = useState(false);
-  return icons[id] && !failed ? (
-    <img
-      className={`ide-import-icon ide-import-icon-${id}`}
-      src={`${import.meta.env.BASE_URL}ide-icons/${icons[id]}`}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      onError={() => setFailed(true)}
+  const [failedSource, setFailedSource] = useState<string>();
+  const file = icons[id];
+  return file && file !== failedSource ? (
+    <SmallImage
+      className="ide-import-icon"
+      src={`${import.meta.env.BASE_URL}ide-icons/${file}`}
+      size={24}
+      onError={() => setFailedSource(file)}
     />
   ) : (
     <FileCode2 size={24} aria-hidden="true" />

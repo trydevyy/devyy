@@ -9927,6 +9927,21 @@ body {
   user-select: text;
 }
 
+.ai-provider-logo-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-provider-logo-controls .devyy-select {
+  flex: 1 1 120px;
+}
+
+.ai-provider-logo-controls .setting-action {
+  white-space: nowrap;
+}
+
 .ai-provider-field input::placeholder {
   color: var(--faint);
 }

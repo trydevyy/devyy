@@ -45,7 +45,36 @@ import {
 } from "../lib/ai";
 import { invoke, listen, native } from "../lib/native";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import AIProviderIcon from "./AIProviderIcon";
+import AIProviderIcon, { providerLogoPresets } from "./AIProviderIcon";
+
+async function resizeProviderLogo(file: File): Promise<string> {
+  if (
+    !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
+    file.size > 4 * 1024 * 1024
+  ) {
+    throw new Error("Choose a PNG, JPEG, or WebP image up to 4 MiB.");
+  }
+
+  const image = new Image();
+  image.src = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () =>
+      reject(new Error("Could not read the selected image."));
+    reader.readAsDataURL(file);
+  });
+  await image.decode().catch(() => {
+    throw new Error("Could not read the selected image.");
+  });
+  const canvas = document.createElement("canvas");
+  const scale = 96 / Math.max(image.naturalWidth, image.naturalHeight);
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not resize the selected image.");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
 
 function CLIFields({
   provider,
@@ -205,6 +234,7 @@ export default function AIProviderDetail({
   const [argsError, setArgsError] = useState("");
   const [enterModel, setEnterModel] = useState(false);
   const installCancelled = useRef(false);
+  const logoInput = useRef<HTMLInputElement>(null);
   const request = useRef<string | null>(null),
     saved = useRef(provider);
   useEffect(() => {
@@ -213,6 +243,7 @@ export default function AIProviderDetail({
     const fields = [
       "id",
       "name",
+      "logo",
       "kind",
       "endpoint",
       "model",
@@ -411,7 +442,7 @@ export default function AIProviderDetail({
     <section className="ai-provider-detail" aria-label={provider.name}>
       {!onSaved && (
         <header>
-          <AIProviderIcon kind={provider.kind} size={22} />
+          <AIProviderIcon kind={form.kind} logo={form.logo} size={22} />
           <h3>{provider.name}</h3>
           <span
             className={
@@ -437,6 +468,59 @@ export default function AIProviderDetail({
               />
             </div>
           )}
+          <div className="ai-provider-field">
+            <label htmlFor={`ai-logo-${provider.id}`}>Provider logo</label>
+            <div className="ai-provider-logo-controls">
+              <AIProviderIcon kind={form.kind} logo={form.logo} size={24} />
+              <Select
+                id={`ai-logo-${provider.id}`}
+                value={
+                  form.logo?.startsWith("data:") ? "image" : (form.logo ?? "")
+                }
+                disabled={!!busy}
+                onChange={(event) =>
+                  patch({ logo: event.target.value || undefined })
+                }
+              >
+                <option value="">Default</option>
+                {providerLogoPresets.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+                {form.logo?.startsWith("data:") && (
+                  <option value="image" disabled>
+                    Uploaded image
+                  </option>
+                )}
+              </Select>
+              <input
+                ref={logoInput}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Provider logo image"
+                hidden
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  const file = input.files?.[0];
+                  input.value = "";
+                  if (file)
+                    void action("logo", async () => {
+                      patch({ logo: await resizeProviderLogo(file) });
+                    });
+                }}
+              />
+              <button
+                type="button"
+                className="setting-action"
+                aria-busy={busy === "logo"}
+                disabled={!!busy}
+                onClick={() => logoInput.current?.click()}
+              >
+                Choose image…
+              </button>
+            </div>
+          </div>
           {runtimeChecking && (
             <p className="ai-provider-notice" role="status">
               Looking for {form.name} on this computer...

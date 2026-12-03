@@ -224,7 +224,11 @@ export default function AIModelPicker({
           setOpen(!open);
         }}
       >
-        <AIProviderIcon kind={provider?.kind ?? "custom"} size={14} />
+        <AIProviderIcon
+          kind={provider?.kind ?? "custom"}
+          logo={provider?.logo}
+          size={14}
+        />
         <span>{display}</span>
         {activeEffort && <small>{activeEffort.label}</small>}
         <ChevronDown size={11} />
@@ -262,7 +266,7 @@ export default function AIModelPicker({
                     setOnlyFavorites(false);
                   }}
                 >
-                  <AIProviderIcon kind={p.kind} />
+                  <AIProviderIcon kind={p.kind} logo={p.logo} />
                   <small>
                     {p.kind === "chatgpt"
                       ? "GPT"
@@ -361,7 +365,11 @@ export default function AIModelPicker({
                         className="ai-model-brand"
                         title={model.provider.name}
                       >
-                        <AIProviderIcon kind={model.provider.kind} size={20} />
+                        <AIProviderIcon
+                          kind={model.provider.kind}
+                          logo={model.provider.logo}
+                          size={20}
+                        />
                         <small aria-label={`Provider: ${model.provider.name}`}>
                           {model.provider.kind === "chatgpt"
                             ? "GPT"
@@ -423,6 +431,7 @@ export default function AIModelPicker({
                 ) : (
                   <AIProviderIcon
                     kind={inspected?.kind ?? "custom"}
+                    logo={inspected?.logo}
                     size={13}
                   />
                 )}

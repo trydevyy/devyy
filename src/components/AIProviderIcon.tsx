@@ -16,15 +16,26 @@
 import { Server, TerminalSquare } from "lucide-react";
 import type { AIProvider } from "../lib/ai";
 import SmallImage from "./ui/SmallImage";
+export const providerLogoPresets = [
+  ["codex", "OpenAI"],
+  ["claude", "Anthropic"],
+  ["antigravity", "Google Antigravity"],
+  ["opencode", "OpenCode"],
+] as const;
+
 export default function AIProviderIcon({
   kind,
+  logo,
   size = 18,
 }: {
   kind: AIProvider["kind"];
   size?: number;
+  logo?: string;
 }) {
-  const logo =
-    kind === "chatgpt" || kind === "codex" || kind === "openai"
+  const preset = providerLogoPresets.find(([id]) => id === logo)?.[0];
+  const mark =
+    preset ??
+    (kind === "chatgpt" || kind === "codex" || kind === "openai"
       ? "codex"
       : kind === "claude" || kind === "anthropic"
         ? "claude"
@@ -32,15 +43,17 @@ export default function AIProviderIcon({
           ? "antigravity"
           : kind === "opencode"
             ? "opencode"
-            : undefined;
-  if (kind === "cli")
+            : undefined);
+  if (logo?.startsWith("data:image/png;base64,"))
+    return <SmallImage src={logo} className="ai-provider-logo" size={size} />;
+  if (!mark && kind === "cli")
     return <TerminalSquare size={size} strokeWidth={1.65} aria-hidden="true" />;
-  if (!logo)
+  if (!mark)
     return <Server size={size} strokeWidth={1.65} aria-hidden="true" />;
   return (
     <SmallImage
-      src={`${import.meta.env.BASE_URL}providers/${logo}.png`}
-      className={`ai-provider-logo ai-provider-logo-${logo}`}
+      src={`${import.meta.env.BASE_URL}providers/${mark}.png`}
+      className={`ai-provider-logo ai-provider-logo-${mark}`}
       size={size}
     />
   );

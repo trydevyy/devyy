@@ -56,6 +56,8 @@ pub struct Provider {
     pub id: String,
     pub name: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
     #[serde(default)]
     pub endpoint: String,
     #[serde(default)]
@@ -178,6 +180,7 @@ fn defaults() -> Vec<Provider> {
         id: id.into(),
         name: name.into(),
         kind: kind.into(),
+        logo: None,
         endpoint: endpoint.into(),
         model: String::new(),
         executable: String::new(),
@@ -279,7 +282,32 @@ fn provider_key(p: &Provider) -> Result<Option<String>, String> {
     }
     get_key(&p.id)?.map(Some).ok_or_else(|| "The saved API key is missing from your system credential store. Save it again in AI provider settings.".into())
 }
+fn validate_logo(logo: &str) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if matches!(logo, "codex" | "claude" | "antigravity" | "opencode") {
+        return Ok(());
+    }
+
+    let invalid = || "Choose a bundled provider logo or a PNG image up to 96 pixels.".to_string();
+    let encoded = logo
+        .strip_prefix("data:image/png;base64,")
+        .filter(|encoded| encoded.len() <= 64 * 1024)
+        .ok_or_else(invalid)?;
+    let bytes = STANDARD.decode(encoded).map_err(|_| invalid())?;
+    let mut image =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(96);
+    limits.max_image_height = Some(96);
+    limits.max_alloc = Some(1024 * 1024);
+    image.limits(limits);
+    image.decode().map(|_| ()).map_err(|_| invalid())
+}
+
 fn validate(p: &Provider) -> Result<(), String> {
+    if let Some(logo) = &p.logo {
+        validate_logo(logo)?;
+    }
     if p.id.is_empty()
         || p.id.len() > 80
         || !p
