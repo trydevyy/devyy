@@ -78,6 +78,7 @@ export default function AISessionsView({
         <label className="session-history-search">
           <Search size={14} />
           <input
+            autoFocus
             aria-label="Search conversations"
             placeholder="Search conversations"
             value={query}

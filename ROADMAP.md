@@ -41,15 +41,20 @@
 - [ ] Profile agent streaming and transitions, then verify resource savings on native webviews.
 - [x] Recheck `workspaceContains` after the workbench creates a local file or an extension applies a create or rename.
 - [x] Resolve default package manifest strings and support generic language, wildcard startup, and custom filesystem activation.
+- [x] Preserve overwrite and ignore-existing behavior for extension workspace edits on local and custom filesystems.
 - [x] Verify an Open VSX Everforest installation exposes its contributed theme on macOS.
 - [ ] Expand extension API coverage against the compatibility inventory and real extension fixtures.
 
 ### Store publishing and operations
 
 - [x] Provide a creator dashboard and admin moderation with audit records.
-- [ ] Widen the storefront and organize Creator dashboard and Administration around listing and version workflows.
-- [ ] Add scoped, revocable publishing tokens and expand version management and listing edits with moderation and audit coverage.
-- [ ] Verify upload, release, and moderation flows end to end.
+- [x] Widen the storefront and organize creator submissions by listing. Start extension and language server updates from an existing listing.
+- [x] Give moderators paginated version history with review notes and the current published version.
+- [x] Let owners create and revoke expiring CI tokens scoped to one published extension. Token uploads follow the usual moderation flow.
+- [x] Exercise VSIX creation, updates, token scope and revocation, and moderation history through the Store API on SQLite.
+- [x] Exercise the creator revision wizard, token controls, and moderation history in the built storefront with fixture responses.
+- [ ] Add creator listing edits, broader version management, and audit coverage for those actions.
+- [ ] Verify publishing and moderation through the deployed browser workflow with PostgreSQL.
 
 ## Desktop priorities
 

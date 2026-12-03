@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
-test("debug menu", async ({ page }) => {
-  page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
+test("the SSH folder context menu closes when dismissed", async ({ page }) => {
   await page.addInitScript(() => {
     const path = "/virtual/devyy-ssh";
     const server = {
@@ -26,6 +25,18 @@ test("debug menu", async ({ page }) => {
         unregisterListener: () => {},
         invoke: async (command: string) => {
           if (command === "account_request") return null;
+          if (command === "ssh_auth_options")
+            return {
+              user: server.user,
+              sshPort: server.sshPort,
+              preferred: "key",
+              available: ["key", "password"],
+              identityFile: "/home/dev/.ssh/id_ed25519",
+              keyEncrypted: false,
+              agentAvailable: false,
+              agentIdentities: 0,
+              summary: "Devyy will sign in with your private key.",
+            };
           if (command === "ssh_open_workspace") return path;
           if (command === "read_file")
             return { content: "fn main() {}", modified: "devyy:new" };
@@ -45,7 +56,7 @@ test("debug menu", async ({ page }) => {
       },
     });
   });
-  await page.goto("/?playground=1");
+  await page.goto("/");
   await page
     .getByRole("button", { name: "Remote Explorer", exact: true })
     .click();
@@ -53,12 +64,17 @@ test("debug menu", async ({ page }) => {
     .getByRole("region", { name: "SSH servers" })
     .getByRole("button", { name: "Build server", exact: true })
     .click();
-  await page.waitForTimeout(1500);
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Build server");
   await page.getByRole("button", { name: "Explorer", exact: true }).click();
   const folder = page.locator('.tree-row[data-folder="true"]').first();
   await expect(folder).toBeVisible({ timeout: 15000 });
   await folder.click({ button: "right" });
-  await page.waitForTimeout(500);
-  console.log("MENUS:", await page.locator(".context-menu").count());
-  console.log("HAS MENU ROLE:", await page.locator('[role="menu"]').count());
+  const menu = page.getByRole("menu");
+  await expect(
+    menu.getByRole("menuitem", { name: "Set as SSH project folder" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
 });

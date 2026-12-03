@@ -877,12 +877,10 @@ module.exports = function installRuntime(api, host) {
         force: !!options?.overwrite,
         errorOnExist: !options?.overwrite,
       }),
-    writeFile: async (uri, content, options) => {
-      if (options?.overwrite === false && fs.existsSync(uri.fsPath)) {
-        throw api.FileSystemError.FileExists(uri);
-      }
-      return fs.promises.writeFile(uri.fsPath, content);
-    },
+    writeFile: (uri, content, options) =>
+      fs.promises.writeFile(uri.fsPath, content, {
+        flag: options?.overwrite === false ? "wx" : "w",
+      }),
     isWritableFileSystem: (scheme) =>
       scheme === "file"
         ? true
@@ -937,13 +935,16 @@ module.exports = function installRuntime(api, host) {
           throw api.FileSystemError.Unavailable(
             "Cross-filesystem operations are not supported",
           );
-        const method = key === "createDirectory" ? "createDirectory" : key;
-        return host.scope.run(entry.ext, () =>
-          entry.provider[method](
-            ...args,
-            ...(key === "writeFile" ? [{ create: true, overwrite: true }] : []),
-          ),
-        );
+        if (key === "writeFile") {
+          const [uri, content, options] = args;
+          return host.scope.run(entry.ext, () =>
+            entry.provider.writeFile(uri, content, {
+              create: true,
+              overwrite: options?.overwrite ?? true,
+            }),
+          );
+        }
+        return host.scope.run(entry.ext, () => entry.provider[key](...args));
       };
     },
   });
@@ -2842,10 +2843,20 @@ module.exports = function installRuntime(api, host) {
           const revive = (u) => Uri.parse(u.external || u);
           if (op.kind === "create") {
             const u = revive(op.uri);
-            if (op.options?.ignoreIfExists && fs.existsSync(u.fsPath)) continue;
-            if (!op.options?.overwrite && fs.existsSync(u.fsPath))
-              throw api.FileSystemError.FileExists(u);
-            await api.workspace.fs.writeFile(u, Buffer.alloc(0));
+            const overwrite = op.options?.overwrite === true;
+            try {
+              await api.workspace.fs.writeFile(u, Buffer.alloc(0), {
+                overwrite,
+              });
+            } catch (error) {
+              if (
+                !overwrite &&
+                op.options?.ignoreIfExists &&
+                error.code === "FileExists"
+              )
+                continue;
+              throw error;
+            }
             event("workspace.onDidCreateFiles").fire({ files: [u] });
           } else if (op.kind === "delete") {
             const u = revive(op.uri);

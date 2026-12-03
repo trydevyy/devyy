@@ -845,9 +845,13 @@ test("AI shortcut focuses the composer and sidebar resizing uses its left edge",
   ).toBeFocused();
   const sidebar = page.getByRole("complementary", { name: "AI assistant" }),
     handle = page.getByRole("separator", { name: "Resize AI sidebar" });
-  const box = await sidebar.boundingBox(),
-    grip = await handle.boundingBox();
-  expect(Math.abs(box!.x - grip!.x)).toBeLessThan(2);
+  const leftEdgeOffset = await handle.evaluate((grip) =>
+    Math.abs(
+      grip.getBoundingClientRect().left -
+        grip.closest("aside")!.getBoundingClientRect().left,
+    ),
+  );
+  expect(leftEdgeOffset).toBeLessThan(2);
   expect(
     await sidebar.evaluate((el) => getComputedStyle(el).borderLeftWidth),
   ).toBe("0px");

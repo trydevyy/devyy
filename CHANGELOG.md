@@ -20,11 +20,19 @@
 - Open a separate editor workspace with **File → New Window** or `devyy --new-window PATH`. The two windows run in separate processes.
 - Extensions waiting for a project marker can activate when the workbench creates it or an extension applies a file creation or rename.
 - Extension labels resolve default `package.nls.json` strings. The host supports generic language activation and activates custom filesystem providers when their URI scheme is first used.
+- Extension workspace edits honor overwrite and ignore-existing options when creating files in local and custom filesystems.
 
 ### AI providers
 
 - Choose a bundled logo or upload a local PNG, JPEG, or WebP for any AI provider. The logo appears in provider settings, the model picker, and usage.
 - Setup and the AI usage, conversation history, skills, and review screens load on demand, reducing the JavaScript loaded at startup.
+- Opening Conversation History focuses its search field as soon as the panel loads.
+
+### Devyy Store
+
+- The storefront has a wider layout. The Creator dashboard groups submissions by listing and lets creators start extension and language server updates from an existing listing.
+- Moderators can see the published version and earlier revisions with review notes and dates.
+- Creators can issue and revoke a 90-day publishing token for a published extension. CI uploads use the same review process as browser submissions.
 
 ## v0.4.0
 

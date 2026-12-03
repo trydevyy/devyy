@@ -1146,10 +1146,15 @@ test(
       { activationEvents: ["onStartupFinished"] },
       `
     const v=require('vscode');let emitter=new v.EventEmitter(),text='first',held,viewportEvents=0;
+    const files=new Map();
     exports.activate=context=>{
       v.workspace.registerFileSystemProvider('memory',{
         readFile:()=>Buffer.from('a\\r\\nb\\nend'),
-        writeFile:(uri,data,options)=>{if(!options.create||!options.overwrite)throw Error('Missing write options');},
+        writeFile:(uri,data,options)=>{
+          if(!options.create||typeof options.overwrite!=='boolean')throw Error('Missing write options');
+          if(files.has(uri.path)&&!options.overwrite)throw v.FileSystemError.FileExists(uri);
+          files.set(uri.path,Buffer.from(data).toString());
+        },
       });
       v.workspace.registerFileSystemProvider('readonly',{readFile:()=>Buffer.from('read only'),writeFile:()=>{throw Error('Must not write')}},{isReadonly:true});
       const old=v.workspace.registerTextDocumentContentProvider('live',{provideTextDocumentContent:()=> 'old'});
@@ -1165,6 +1170,7 @@ test(
         const live=await v.workspace.openTextDocument(v.Uri.parse('live:/overview.md'));if(live.getText()!=='first')throw Error('Replacement provider disposed by old registration');
       });
       v.commands.registerCommand('documents.change',()=>{text='latest';emitter.fire(v.Uri.parse('live:/overview.md'));});
+      v.commands.registerCommand('documents.fileContents',()=>files.get('/created.ts'));
       v.commands.registerCommand('documents.tabs',()=>{
         if(v.window.visibleTextEditors.length!==2||v.window.tabGroups.all[0].tabs.length!==3)throw Error('Incorrect visible editors/open tabs');
         if(v.window.activeTextEditor.viewColumn!==2)throw Error('Missing view column');
@@ -1187,6 +1193,26 @@ test(
       storageRoot: path.join(f.root, "state"),
     });
     await f.request("command", { id: "documents.check" });
+    const virtualFile = "memory:/created.ts";
+    await f.request("saveVirtualDocument", {
+      uri: virtualFile,
+      text: "keep me",
+    });
+    const create = (options) =>
+      f.request("fileOperations", {
+        files: [{ kind: "create", uri: virtualFile, options }],
+      });
+    await assert.rejects(create(), /FileExists|created\.ts/);
+    await create({ ignoreIfExists: true });
+    assert.equal(
+      await f.request("command", { id: "documents.fileContents" }),
+      "keep me",
+    );
+    await create({ overwrite: true, ignoreIfExists: true });
+    assert.equal(
+      await f.request("command", { id: "documents.fileContents" }),
+      "",
+    );
     assert.equal(
       (await f.request("readDocument", { uri: "live:/overview.md" })).readOnly,
       true,
