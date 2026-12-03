@@ -217,6 +217,7 @@ pub fn run() {
             graphics::hardware_acceleration,
             graphics::set_hardware_acceleration,
             workspace::read_preview_image,
+            workspace::read_binary_preview,
             workspace::read_preview_media,
             menus::set_menu_shortcuts,
             workspace::open_workspace,

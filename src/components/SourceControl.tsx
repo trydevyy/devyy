@@ -18,7 +18,7 @@ import { writeClipboardText } from "../lib/clipboard";
 import ErrorToast from "./ui/ErrorToast";
 import ActionMenu, { ActionMenuItem } from "./ui/ActionMenu";
 import Select from "./ui/Select";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -51,6 +51,31 @@ interface Commit {
   date: string;
   subject: string;
 }
+const changeBatchSize = 100;
+
+function MoreChanges({ onLoad }: { onLoad: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  useEffect(() => {
+    const target = button.current;
+    if (!target || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) load.current();
+      },
+      { rootMargin: "160px 0px" },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <button ref={button} className="setting-action" onClick={onLoad}>
+      Load more changes
+    </button>
+  );
+}
+
 export default function SourceControl({
   state,
   root,
@@ -146,9 +171,13 @@ export default function SourceControl({
     (change) => change.worktree.trim() && change.worktree !== "!",
   );
   const incoming = state.behind ?? 0;
-  const [changePages, setChangePages] = useState({ staged: 0, working: 0 });
+  const [loadedChanges, setLoadedChanges] = useState({
+    staged: changeBatchSize,
+    working: changeBatchSize,
+  });
   useEffect(
-    () => setChangePages({ staged: 0, working: 0 }),
+    () =>
+      setLoadedChanges({ staged: changeBatchSize, working: changeBatchSize }),
     [root, repository],
   );
   const outgoing = state.ahead ?? 0;
@@ -164,13 +193,7 @@ export default function SourceControl({
         : "commit";
   function group(changes: GitChange[], isStaged: boolean) {
     const key = isStaged ? "staged" : "working";
-    const limit = 100;
-    const last = Math.max(0, Math.ceil(changes.length / limit) - 1);
-    const page = Math.min(changePages[key], last);
-    const navigate = (offset: number, button: HTMLButtonElement) => {
-      setChangePages((pages) => ({ ...pages, [key]: page + offset }));
-      button.closest(".scm-group")?.scrollIntoView({ block: "start" });
-    };
+    const limit = loadedChanges[key];
     return (
       <section
         className="scm-group"
@@ -188,7 +211,7 @@ export default function SourceControl({
             {isStaged ? <Minus size={13} /> : <Plus size={13} />}
           </button>
         </div>
-        {changes.slice(page * limit, (page + 1) * limit).map((change) => (
+        {changes.slice(0, limit).map((change) => (
           <div
             className="change-row"
             key={change.path}
@@ -266,26 +289,18 @@ export default function SourceControl({
             </button>
           </div>
         ))}
-        {last > 0 && (
-          <div className="scm-change-pages">
-            <button
-              className="setting-action"
-              disabled={page === 0}
-              onClick={(event) => navigate(-1, event.currentTarget)}
-            >
-              Previous
-            </button>
-            <span>
-              {page * limit + 1}–{Math.min((page + 1) * limit, changes.length)}{" "}
-              of {changes.length}
-            </span>
-            <button
-              className="setting-action"
-              disabled={page === last}
-              onClick={(event) => navigate(1, event.currentTarget)}
-            >
-              Next
-            </button>
+        {limit < changes.length && (
+          <div className="scm-change-loader">
+            <MoreChanges
+              key={limit}
+              onLoad={() =>
+                setLoadedChanges((counts) =>
+                  counts[key] === limit
+                    ? { ...counts, [key]: limit + changeBatchSize }
+                    : counts,
+                )
+              }
+            />
           </div>
         )}
       </section>

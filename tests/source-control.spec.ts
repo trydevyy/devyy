@@ -335,15 +335,17 @@ test("Source Control and branch labels fit a narrow Windows workspace", async ({
   ).toBeInViewport();
 });
 
-test("source control pages large working trees without hiding later diff actions", async ({
+test("source control loads more changes as the list scrolls", async ({
   page,
 }) => {
   await repository(page, false, { extraChanges: 205 });
   const working = page.getByRole("region", { name: "Working tree changes" });
   await expect(working.locator(".change-row")).toHaveCount(100);
-  await working.getByRole("button", { name: "Next", exact: true }).click();
-  await working.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(working.locator(".change-row")).toHaveCount(7);
+  const more = working.getByRole("button", { name: "Load more changes" });
+  await more.scrollIntoViewIfNeeded();
+  await expect(working.locator(".change-row")).toHaveCount(200);
+  await more.scrollIntoViewIfNeeded();
+  await expect(working.locator(".change-row")).toHaveCount(207);
   await expect(
     working.getByRole("button", { name: "Stage generated/file-204.txt" }),
   ).toBeVisible();

@@ -596,6 +596,26 @@ impl SshWorkspace {
         self.read_at(&self.checked(path).await?, max).await
     }
 
+    pub async fn prefix(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        let path = self.checked(path).await?;
+        if !self
+            .files
+            .metadata(&path)
+            .await
+            .map_err(message)?
+            .is_regular()
+        {
+            return Err("Only regular files can be previewed".into());
+        }
+        let mut file = self.files.open(path).await.map_err(message)?;
+        let mut bytes = Vec::new();
+        let read = (&mut file).take(max).read_to_end(&mut bytes).await;
+        let close = file.shutdown().await;
+        read.map_err(message)?;
+        close.map_err(message)?;
+        Ok(bytes)
+    }
+
     fn stamp(data: &[u8]) -> String {
         format!(
             "{:x?}",
@@ -607,9 +627,9 @@ impl SshWorkspace {
         let data = self.bytes(path, 5_000_000).await?;
         let modified = Self::stamp(&data);
         let content =
-            String::from_utf8(data).map_err(|_| "This file is not UTF-8 text.".to_string())?;
+            String::from_utf8(data).map_err(|_| crate::workspace::BINARY_FILE.to_string())?;
         if content.contains('\0') {
-            return Err("Binary files cannot be opened in the text editor.".into());
+            return Err(crate::workspace::BINARY_FILE.into());
         }
         Ok(Document { content, modified })
     }

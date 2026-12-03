@@ -9,6 +9,9 @@
 - Application menu labels follow interface text size on Windows and Linux. macOS menu bar sizing follows system settings.
 - Context menus have more room for actions, with quieter borders and clearer grouping.
 - The Devyy marks in the main UI and the agent’s active input border follow the selected accent. Muted footer marks retain their text color.
+- Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
+- Source Control loads changes in batches as you scroll instead of splitting the list into pages.
+- Binary files open to a warning with an optional read-only hex preview of the first 4 KiB.
 
 ## v0.4.0
 

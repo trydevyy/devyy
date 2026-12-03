@@ -19,7 +19,7 @@ import { useEffect, useState } from "react";
 import { Code, ImageOff, Maximize, Minus, Plus } from "lucide-react";
 import { invoke } from "../lib/native";
 import type { FilePreviewKind } from "../lib/filePreview";
-export default function FilePreview({
+function MediaPreview({
   path,
   kind,
   source,
@@ -169,5 +169,66 @@ export default function FilePreview({
         )}
       </div>
     </section>
+  );
+}
+
+function BinaryPreview({ path }: { path: string }) {
+  const [hex, setHex] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function preview() {
+    setBusy(true);
+    setError("");
+    try {
+      const bytes = await invoke<number[]>("read_binary_preview", { path });
+      const lines: string[] = [];
+      for (let offset = 0; offset < bytes.length; offset += 16) {
+        const row = bytes.slice(offset, offset + 16);
+        const values = row
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join(" ");
+        lines.push(`${offset.toString(16).padStart(6, "0")}  ${values}`);
+      }
+      setHex(lines.join("\n"));
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="file-preview" aria-label={`Binary preview ${path}`}>
+      <header className="file-preview-toolbar">
+        <span>Binary file</span>
+      </header>
+      {hex === undefined ? (
+        <div className="file-preview-error">
+          <strong>This file can’t be displayed as text.</strong>
+          <p>Open a read-only hex preview of the first 4 KiB.</p>
+          {error && <ErrorToast message={error} />}
+          <button
+            className="button"
+            type="button"
+            aria-busy={busy}
+            disabled={busy}
+            onClick={() => void preview()}
+          >
+            Open hex preview
+          </button>
+        </div>
+      ) : (
+        <pre className="file-binary-content" aria-label="Hex preview">
+          {hex || "Empty file"}
+        </pre>
+      )}
+    </section>
+  );
+}
+
+export default function FilePreview(props: Parameters<typeof MediaPreview>[0]) {
+  return props.kind === "binary" ? (
+    <BinaryPreview key={props.path} path={props.path} />
+  ) : (
+    <MediaPreview {...props} />
   );
 }

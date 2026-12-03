@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-export type FilePreviewKind = "image" | "audio" | "video";
+export type FilePreviewKind = "image" | "audio" | "video" | "binary";
 export function filePreviewKind(path: string): FilePreviewKind | undefined {
   const extension = path.split(".").at(-1)?.toLowerCase();
   if (

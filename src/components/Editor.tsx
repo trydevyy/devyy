@@ -334,6 +334,7 @@ const localComplete = completeFromList(
 );
 async function languageComplete(
   ctx: CompletionContext,
+  path: string,
   source: "server" | "extension" = "server",
 ): Promise<CompletionResult | null> {
   const view = ctx.view;
@@ -345,8 +346,6 @@ async function languageComplete(
     !/[.:>]$/.test(ctx.state.sliceDoc(Math.max(0, ctx.pos - 1), ctx.pos))
   )
     return null;
-  const path = view.dom.closest<HTMLElement>("[data-path]")?.dataset.path;
-  if (!path) return null;
   const position = toPosition(view, ctx.pos);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -428,7 +427,6 @@ async function languageComplete(
     if (ctx.aborted || !items.length) return null;
     return {
       from: word?.from ?? ctx.pos,
-      validFor: /^[\w!$]*$/,
       options: items.map((item) => {
         const text = item.textEdit?.newText ?? item.insertText ?? item.label;
         const completion = {
@@ -528,37 +526,39 @@ function Editor(props: EditorProps) {
   const langConfig = useRef(new Compartment());
   const accessConfig = useRef(new Compartment());
   function settingsExtensions(settings: Settings) {
+    const completionData = [
+      localComplete,
+      completeAnyWord,
+      (ctx: CompletionContext) => languageComplete(ctx, current.current.path),
+      (ctx: CompletionContext) =>
+        languageComplete(ctx, current.current.path, "extension"),
+      (ctx: CompletionContext) => {
+        const word = ctx.matchBefore(/[\w!$]+/);
+        return {
+          from: word?.from ?? ctx.pos,
+          options: snippetOptions.current,
+          validFor: /^[\w!$]*$/,
+        };
+      },
+      (ctx: CompletionContext) =>
+        aiCompletion(ctx, current.current.settings, current.current.path).catch(
+          () => null,
+        ),
+    ].map((autocomplete) => ({ autocomplete }));
     return [
       ...editorAppearance(settings),
       settings.blurEnvSecrets && isEnvFile(current.current.path)
         ? envPrivacy
         : [],
       settings.autocomplete
-        ? autocompletion({
-            activateOnTyping: settings.completionOnTyping,
-            activateOnTypingDelay: settings.completionDelay,
-            updateSyncTime: 80,
-            override: [
-              localComplete,
-              completeAnyWord,
-              languageComplete,
-              (ctx) => languageComplete(ctx, "extension"),
-              (ctx) => {
-                const word = ctx.matchBefore(/[\w!$]+/);
-                return {
-                  from: word?.from ?? ctx.pos,
-                  options: snippetOptions.current,
-                  validFor: /^[\w!$]*$/,
-                };
-              },
-              (ctx) =>
-                aiCompletion(
-                  ctx,
-                  current.current.settings,
-                  current.current.path,
-                ).catch(() => null),
-            ],
-          })
+        ? [
+            autocompletion({
+              activateOnTyping: settings.completionOnTyping,
+              activateOnTypingDelay: settings.completionDelay,
+              updateSyncTime: 80,
+            }),
+            EditorState.languageData.of(() => completionData),
+          ]
         : [],
     ];
   }

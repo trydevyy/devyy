@@ -42,6 +42,8 @@ async function fixture(
         "photo.png",
         "drawing.svg",
         "sound.mp3",
+        "payload.bin",
+        "styles.css",
       ].map((path) => ({ path, name: path, directory: false }));
       files.push({ path: "target", name: "target", directory: true });
       const workspace = { root: "/fixture", name: "Fixture", files };
@@ -126,6 +128,9 @@ async function fixture(
             if (command === "list_files") return files;
             if (command === "list_directory")
               return [{ path: "target/debug", name: "debug", directory: true }];
+            if (command === "read_binary_preview") return [0, 65, 255];
+            if (command === "read_file" && args.path === "payload.bin")
+              throw "BINARY_FILE:This file is not UTF-8 text.";
             if (command === "read_file")
               return {
                 content: String(args.path).endsWith(".svg")
@@ -651,6 +656,35 @@ test("Rust Dependencies refreshes after startup and retains expanded crates", as
   ).toBeVisible();
   await expect(
     page.locator(".tree-row .filename").filter({ hasText: /^main.rs$/ }),
+  ).toBeVisible();
+});
+
+test("binary files warn before loading a read-only hex preview", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole("button", { name: "payload.bin", exact: true }).click();
+  const preview = page.getByRole("region", {
+    name: "Binary preview payload.bin",
+  });
+  await expect(preview).toContainText("This file can’t be displayed as text.");
+  await expect(preview.getByLabel("Hex preview")).toHaveCount(0);
+  await preview.getByRole("button", { name: "Open hex preview" }).click();
+  await expect(preview.getByLabel("Hex preview")).toHaveText(
+    "000000  00 41 ff",
+  );
+});
+
+test("language-specific completions remain available alongside Devyy suggestions", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.getByRole("button", { name: "styles.css", exact: true }).click();
+  const code = page.locator(".editor-document.visible .cm-content");
+  await code.fill("body { backg");
+  await code.press("Control+Space");
+  await expect(
+    page.getByRole("option", { name: "background-color", exact: true }),
   ).toBeVisible();
 });
 

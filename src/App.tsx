@@ -1693,7 +1693,7 @@ export default function App() {
     try {
       let existing = tabsRef.current.find((t) => t.path === path);
       if (!existing) {
-        const previewKind = filePreviewKind(path);
+        let previewKind = filePreviewKind(path);
         if (root !== "demo" && (!previewKind || /\.svg$/i.test(path)))
           setOpeningFile(true);
         const doc =
@@ -1703,10 +1703,12 @@ export default function App() {
               ? { content: demo[path] ?? "", modified: "" }
               : await invoke<{ content: string; modified: string }>(
                   "read_file",
-                  {
-                    path,
-                  },
-                );
+                  { path },
+                ).catch((error: unknown) => {
+                  if (!String(error).startsWith("BINARY_FILE:")) throw error;
+                  previewKind = "binary";
+                  return { content: "", modified: "" };
+                });
         if (
           root !== wsRef.current.root ||
           workspaceRequest !== workspaceOpenRequest.current ||
@@ -1718,7 +1720,10 @@ export default function App() {
           existing = {
             path,
             previewKind,
-            readOnly: previewKind && !/\.svg$/i.test(path) ? true : undefined,
+            readOnly:
+              previewKind && (previewKind === "binary" || !/\.svg$/i.test(path))
+                ? true
+                : undefined,
             content: doc.content,
             saved: doc.content,
             modified: doc.modified,
@@ -5078,9 +5083,13 @@ export default function App() {
           <FilePreview
             path={t.path}
             kind={t.previewKind}
-            source={/\.svg$/i.test(t.path) ? t.content : undefined}
+            source={
+              t.previewKind === "image" && /\.svg$/i.test(t.path)
+                ? t.content
+                : undefined
+            }
             onSource={
-              /\.svg$/i.test(t.path)
+              t.previewKind === "image" && /\.svg$/i.test(t.path)
                 ? () => setPreviewSources((old) => ({ ...old, [t.path]: true }))
                 : undefined
             }

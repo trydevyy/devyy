@@ -450,6 +450,35 @@ pub async fn read_file(path: String, state: State<'_, Workspace>) -> Result<Docu
     }
     background(move || read_document(&base, &path)).await?
 }
+pub(crate) const BINARY_FILE: &str = "BINARY_FILE:This file is not UTF-8 text.";
+
+#[tauri::command]
+pub async fn read_binary_preview(
+    path: String,
+    state: State<'_, Workspace>,
+) -> Result<Vec<u8>, String> {
+    const PREVIEW_BYTES: u64 = 4096;
+    let base = root(&state)?;
+    if let Some(ssh) = crate::ssh::workspace(&base) {
+        return ssh.prefix(&path, PREVIEW_BYTES).await;
+    }
+    background(move || {
+        let path = resolve(&base, &path, false)?;
+        if !fs::metadata(&path)
+            .map_err(|error| error.to_string())?
+            .is_file()
+        {
+            return Err("Only regular files can be previewed".into());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(PREVIEW_BYTES).read_to_end(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        Ok(bytes)
+    })
+    .await?
+}
+
 fn read_document(base: &Path, path: &str) -> Result<Document, String> {
     const MAX_BYTES: u64 = 5_000_000;
     let full = resolve(base, path, false)?;
@@ -465,12 +494,18 @@ fn read_document(base: &Path, path: &str) -> Result<Document, String> {
     (&mut file)
         .take(MAX_BYTES + 1)
         .read_to_string(&mut content)
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                BINARY_FILE.into()
+            } else {
+                error.to_string()
+            }
+        })?;
     if content.len() as u64 > MAX_BYTES {
         return Err("This file exceeds the 5 MB editing limit".into());
     }
     if content.contains('\0') {
-        return Err("Binary files cannot be opened in the text editor".into());
+        return Err(BINARY_FILE.into());
     }
     let modified = stamp_metadata(&metadata)?;
     if modified != stamp_metadata(&file.metadata().map_err(|e| e.to_string())?)? {

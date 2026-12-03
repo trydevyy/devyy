@@ -7741,11 +7741,10 @@ body {
   margin-top: 15px;
 }
 
-.scm-change-pages {
+.scm-change-loader {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: center;
   padding: 6px;
   font-size: 11px;
 }
@@ -19246,4 +19245,15 @@ dialog.devyy-modal.service-dialog {
 .devyy-logo,
 .devyy-accent-mark {
   color: var(--accent);
+}
+
+.file-binary-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 18px;
+  color: var(--secondary);
+  font-family: var(--mono);
+  user-select: text;
 }
