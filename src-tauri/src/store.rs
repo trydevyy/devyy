@@ -78,6 +78,8 @@ struct Recipe {
     installer: String,
     package: Option<String>,
     version: Option<String>,
+    #[serde(rename = "releaseVersion")]
+    release_version: Option<String>,
     #[serde(default)]
     dependencies: Vec<String>,
     commands: BTreeMap<String, Launch>,
@@ -332,7 +334,7 @@ async fn install_recipe(app: &AppHandle, recipe: Recipe, replacing: bool) -> Res
         let configuration: language_config::ServerConfig = serde_json::from_value(json!({
             "language": language, "command": command, "args": args, "initializationOptions": initialization,
             "enabled": true, "custom": true, "source": format!("Store: {}", recipe.name),
-            "storeId": recipe.id, "storeVersion": recipe.version
+            "storeId": recipe.id, "storeVersion": recipe.release_version.as_ref().or(recipe.version.as_ref())
         })).map_err(|error| error.to_string())?;
         language_config::validate(&configuration)?;
         configurations.push(configuration);
@@ -405,6 +407,8 @@ struct Sprite {
 #[derive(Serialize, Deserialize)]
 pub struct ThemeEntry {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
     name: String,
     #[serde(default)]
     description: String,

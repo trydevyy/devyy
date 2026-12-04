@@ -16,6 +16,7 @@ export default function ThemeStorePreview({
   entry,
   active,
   installed,
+  update,
   busy,
   onClose,
   onApply,
@@ -23,6 +24,7 @@ export default function ThemeStorePreview({
   entry: StoreTheme | StoreThemeSummary;
   active: boolean;
   installed: boolean;
+  update: boolean;
   busy: boolean;
   onClose: () => void;
   onApply: (theme: StoreTheme) => Promise<void>;
@@ -152,7 +154,7 @@ export default function ThemeStorePreview({
             <button
               className="extension-install"
               aria-busy={working}
-              disabled={!theme || active || busy || working}
+              disabled={!theme || (active && !update) || busy || working}
               onClick={async () => {
                 if (!theme) return;
                 setWorking(true);
@@ -168,11 +170,13 @@ export default function ThemeStorePreview({
               }}
             >
               {!installed && <Download size={14} />}
-              {active
-                ? "Active theme"
-                : installed
-                  ? "Apply theme"
-                  : "Install theme"}
+              {update
+                ? "Update theme"
+                : active
+                  ? "Active theme"
+                  : installed
+                    ? "Apply theme"
+                    : "Install theme"}
             </button>
             {working && !installed && (
               <InstallProgress name={entry.name} status="Installing…" />

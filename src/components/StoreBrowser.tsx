@@ -159,13 +159,12 @@ export default function StoreBrowser({
                   );
                   const configured =
                     installed.length > 0 && installed.every(Boolean);
+                  const release = item.releaseVersion || item.version;
                   const update =
                     configured &&
-                    !!item.version &&
+                    !!release &&
                     installed.some(
-                      (server) =>
-                        server?.storeVersion &&
-                        server.storeVersion !== item.version,
+                      (server) => server?.storeVersion !== release,
                     );
                   return (
                     <li className="desktop-store-card" key={item.id}>

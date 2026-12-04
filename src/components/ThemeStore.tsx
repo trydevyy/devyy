@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Search,
 } from "lucide-react";
+import { toast } from "sonner";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   applyStoreTheme,
@@ -22,6 +23,7 @@ import {
   storeOrigin,
   subscribeInstalled,
   themeCatalog,
+  storeThemeDetails,
   useStoreTheme,
   useStoreInstallId,
   type StoreTheme,
@@ -64,6 +66,9 @@ export default function ThemeStore({
   const [actionError, setActionError] = useState("");
   const [pendingAction, setPendingAction] = useState<string>();
   const busy = pendingAction !== undefined;
+  const [latestThemes, setLatestThemes] = useState<Record<string, StoreTheme>>(
+    {},
+  );
   const [preview, setPreview] = useState<StoreTheme | StoreThemeSummary>();
 
   useEffect(() => {
@@ -118,8 +123,8 @@ export default function ThemeStore({
       ? [
           ...defaults,
           ...downloaded.map((entry) => ({
-            ...entry,
-            colors: entry.manifest.colors,
+            ...(latestThemes[entry.id] ?? entry),
+            colors: (latestThemes[entry.id] ?? entry).manifest.colors,
           })),
         ]
       : [
@@ -155,7 +160,8 @@ export default function ThemeStore({
   }
   async function apply(entry: StoreTheme | StoreThemeSummary) {
     const local = localTheme(entry.id);
-    if (local) applyStoreTheme(local);
+    if (local && (!entry.version || entry.version === local.version))
+      applyStoreTheme(local);
     else await installStoreTheme(entry.id);
   }
 
@@ -245,7 +251,10 @@ export default function ThemeStore({
         {themes.map((entry) => {
           const local = localTheme(entry.id);
           const applied = selected === entry.id;
-          const canApply = !applied || (entry.bundled && followSystem);
+          const update =
+            !!local && !!entry.version && entry.version !== local.version;
+          const canApply =
+            update || !applied || (entry.bundled && followSystem);
           return (
             <article className="extension-row theme-store-card" key={entry.id}>
               <button
@@ -253,7 +262,7 @@ export default function ThemeStore({
                 aria-label={`Preview ${entry.name}`}
                 onClick={(event) => {
                   event.currentTarget.focus({ preventScroll: true });
-                  setPreview(local ?? entry);
+                  setPreview(update ? entry : (local ?? entry));
                 }}
               >
                 <ThemeSwatch colors={entry.colors} />
@@ -295,12 +304,38 @@ export default function ThemeStore({
                   ) : (
                     !local && <Download size={13} />
                   )}
-                  {applied && !canApply
-                    ? "Active"
-                    : local
-                      ? "Apply"
-                      : "Install"}
+                  {update
+                    ? "Update"
+                    : applied && !canApply
+                      ? "Active"
+                      : local
+                        ? "Apply"
+                        : "Install"}
                 </button>
+                {tab === "installed" && !entry.bundled && !update && (
+                  <button
+                    className="setting-action"
+                    aria-busy={pendingAction === `check:${entry.id}`}
+                    disabled={busy || !!installing}
+                    onClick={() =>
+                      void run(`check:${entry.id}`, async () => {
+                        const latest = await storeThemeDetails(entry.id, true);
+                        setLatestThemes((current) => ({
+                          ...current,
+                          [entry.id]: latest,
+                        }));
+                        if (
+                          !latest.version ||
+                          latest.version === local?.version
+                        ) {
+                          toast.success(`${entry.name} is up to date`);
+                        }
+                      })
+                    }
+                  >
+                    Check for update
+                  </button>
+                )}
                 {tab === "installed" && !entry.bundled && (
                   <button
                     className="setting-action"
@@ -351,6 +386,11 @@ export default function ThemeStore({
           <ThemeStorePreview
             key={preview.id}
             entry={preview}
+            update={
+              !!localTheme(preview.id) &&
+              !!preview.version &&
+              preview.version !== localTheme(preview.id)?.version
+            }
             active={
               selected === preview.id && !(preview.bundled && followSystem)
             }

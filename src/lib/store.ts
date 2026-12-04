@@ -22,6 +22,7 @@ export type StoreSprite = {
 };
 export type StoreTheme = {
   id: string;
+  version?: string;
   name: string;
   author: string;
   copyright?: string;
@@ -72,6 +73,7 @@ export type StoreLanguage = {
   installer: "npm" | "pip" | "go" | "rustup" | "path";
   package?: string;
   version?: string;
+  releaseVersion?: string;
 };
 type StoreLink = {
   kind: "language-server" | "extension" | "theme";
