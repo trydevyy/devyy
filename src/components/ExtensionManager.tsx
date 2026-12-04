@@ -295,13 +295,11 @@ export default function ExtensionManager({
                   >
                     {extension.description}
                   </p>
-                  <small>
-                    {extension.downloadCount === undefined
-                      ? extension.source === "devyy"
-                        ? "Reviewed by Devyy"
-                        : "Downloads unavailable"
-                      : `${extension.downloadCount.toLocaleString()} downloads`}
-                  </small>
+                  {extension.downloadCount !== undefined && (
+                    <small>
+                      {extension.downloadCount.toLocaleString()} downloads
+                    </small>
+                  )}
                 </div>
                 <button
                   className={`extension-install ${local && !update ? "installed" : ""}`}
