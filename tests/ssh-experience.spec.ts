@@ -357,6 +357,9 @@ test("remote folder actions remain available and show progress during deletion",
   await expect(
     menu.getByRole("menuitem", { name: "Set as SSH project folder" }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await folder.click({ button: "right" });
   await menu
     .getByRole("menuitem", { name: "Delete folder", exact: true })
     .click();

@@ -218,6 +218,7 @@ export default function SourceControl({
     [error, setError] = useState("");
   const menu = useContextMenu();
   useEffect(() => {
+    if (busy) return;
     let current = true;
     if (page === "history") setHistoryPending(true);
     void Promise.allSettled([
@@ -244,7 +245,7 @@ export default function SourceControl({
     return () => {
       current = false;
     };
-  }, [root, repository, state, page]);
+  }, [root, repository, state, page, busy]);
   const staged = state.changes.filter(
     (change) => change.index.trim() && !["?", "!", "U"].includes(change.index),
   );
