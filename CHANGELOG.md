@@ -11,6 +11,7 @@
 - The Devyy marks in the main UI and the agent’s active input border follow the selected accent. Muted footer marks retain their text color.
 - Language-specific completions now run alongside Devyy suggestions. Language server responses use the active document directly and refresh as you type.
 - Source Control renders only nearby staged and working-tree rows in large change lists.
+- Branch and submodule lists refresh after Git operations even when the working tree status stays the same.
 - Binary and oversized editor files open to a warning with an optional read-only hex viewer. The viewer reads 4 KiB at a time as you scroll.
 - Drop ZIP, 7z, TAR, GZIP, Zstandard, BZIP2, XZ, or compressed TAR archives onto Devyy, or choose **File → Open Archive**. An open local project gets a new subfolder. From the welcome screen, Devyy extracts beside the archive and opens the extracted folder.
 - The macOS and Linux editor executable supports `--help` and `--version` without opening a window. Desktop launch arguments accept dash-prefixed filenames after `--`.

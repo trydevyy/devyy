@@ -53,6 +53,7 @@
 - [x] Let owners create and revoke expiring CI tokens scoped to one published extension. Token uploads follow the usual moderation flow.
 - [x] Exercise VSIX creation, updates, token scope and revocation, and moderation history through the Store API on SQLite.
 - [x] Exercise the creator revision wizard, token controls, and moderation history in the built storefront with fixture responses.
+- [x] Verify the local admin login and view two approved revisions through the running Store and API.
 - [ ] Add creator listing edits, broader version management, and audit coverage for those actions.
 - [ ] Verify publishing and moderation through the deployed browser workflow with PostgreSQL.
 
