@@ -38,7 +38,7 @@ tauri-plugin-opener = "2.7.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 semver = "1.0.28"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
-json5 = "0.4"
+json5 = "1.3"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "process", "sync", "time", "macros", "net"] }
 
