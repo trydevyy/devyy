@@ -35,6 +35,8 @@ const INSTRUCTIONS: &str = "You are Devyy, a fast, capable coding agent inside t
 
 /// The largest conversation the agent sends to a provider in one request.
 const MAX_CONTEXT_BYTES: usize = 1024 * 1024;
+const EDIT_INSTRUCTIONS: &str = "For an implementation request, start with the actual edits and finish all required files. Send one complete file write per tool call. For a new Rust project, create the manifest and source files in separate calls. If a file will exceed your output budget, split the implementation into smaller modules. After the edits, run the relevant build or tests and report the result.";
+const RESUME_EDIT: &str = "Your last response reached its output limit. Keep all successful changes. If a tool call was cut off, send a complete new call for that file, or split the work into smaller files. Continue the pending work with tools and check the result.";
 
 /// How many recent tool results survive compaction untouched.
 const COMPACT_KEEP_RECENT: usize = 12;
@@ -973,6 +975,13 @@ struct Call {
     name: String,
     arguments: String,
 }
+impl Call {
+    fn is_complete(&self) -> bool {
+        !self.id.is_empty()
+            && !self.name.is_empty()
+            && serde_json::from_str::<Value>(&self.arguments).is_ok_and(|value| value.is_object())
+    }
+}
 #[derive(Default)]
 struct Turn {
     calls: Vec<Call>,
@@ -1154,6 +1163,9 @@ async fn consume<R: tauri::Runtime>(
     }
     if protocol == "chat" {
         turn.calls = calls.into_values().collect();
+        if turn.truncated {
+            turn.calls.retain(Call::is_complete);
+        }
         let tool_calls:Vec<_>=turn.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":c.name,"arguments":c.arguments}})).collect();
         let mut message = json!({"role":"assistant","content":turn.text});
         if !tool_calls.is_empty() {
@@ -1631,6 +1643,10 @@ pub async fn chat<R: tauri::Runtime>(
         "{INSTRUCTIONS}\nWorkspace: {}. Workspace root: {location}. Permission: {}.",
         context.display, context.mode
     );
+    if context.mode == "full" {
+        instructions.push('\n');
+        instructions.push_str(EDIT_INSTRUCTIONS);
+    }
     let project = context.clone();
     if let Ok(Ok(guidance)) = tokio::task::spawn_blocking(move || project.read("AGENTS.md")).await {
         instructions.push_str(
@@ -1661,6 +1677,8 @@ pub async fn chat<R: tauri::Runtime>(
     const MAX_CONTINUATIONS: usize = 8;
     let mut compacted = false;
     let mut continuations = 0;
+    let mut rust_check_pending = false;
+    let mut validation_reminded = false;
     for round in 0..=TOOL_ROUNDS {
         let final_round = round == TOOL_ROUNDS;
         let final_instructions;
@@ -1797,17 +1815,23 @@ pub async fn chat<R: tauri::Runtime>(
                 match protocol {
                     "anthropic" => {
                         input.push(json!({"role":"assistant","content":turn.output}));
-                        input.push(json!({"role":"user","content":"Continue exactly where you stopped. Do not repeat what you already wrote."}));
+                        input.push(json!({"role":"user","content":RESUME_EDIT}));
                     }
                     _ => {
                         input.extend(turn.output);
-                        input.push(json!({"role":"user","content":"Continue exactly where you stopped. Do not repeat what you already wrote."}));
+                        input.push(json!({"role":"user","content":RESUME_EDIT}));
                     }
                 }
                 continue;
             }
         }
         if turn.calls.is_empty() {
+            if protocol == "chat" && !final_round && rust_check_pending && !validation_reminded {
+                validation_reminded = true;
+                input.extend(turn.output);
+                input.push(json!({"role":"user","content":"The Rust edits are on disk without a successful build check. If the user's instructions allow verification, run cargo check or cargo test and fix any errors before finishing. If validation is unavailable, state that in your summary."}));
+                continue;
+            }
             let _ = app.emit("devyy-workspace-refresh", ());
             return Ok(());
         }
@@ -1964,6 +1988,29 @@ pub async fn chat<R: tauri::Runtime>(
                 Err(error) => (json!({"error":error}), "error"),
             };
             if let Ok(ref val) = outcome {
+                if call.name == "write_file" && (path == "Cargo.toml" || path.ends_with(".rs")) {
+                    rust_check_pending = true;
+                } else if call.name == "qa_check"
+                    && val["checks"].as_array().is_some_and(|checks| {
+                        checks
+                            .iter()
+                            .any(|check| check["tool"] == "cargo check" && check["success"] == true)
+                    })
+                    || call.name == "run_command"
+                        && val["success"] == true
+                        && matches!(
+                            args["command"].as_str().and_then(|command| {
+                                let mut words = command.split_whitespace();
+                                match (words.next(), words.next()) {
+                                    (Some("cargo"), operation) => operation,
+                                    _ => None,
+                                }
+                            }),
+                            Some("check" | "test" | "build")
+                        )
+                {
+                    rust_check_pending = false;
+                }
                 if call.name == "read_file" && detail.is_empty() {
                     let s = val["startLine"].as_u64().unwrap_or(1);
                     let e = val["endLine"].as_u64().unwrap_or(s);
@@ -1991,6 +2038,9 @@ pub async fn chat<R: tauri::Runtime>(
                 json!({"role":"user","content":format!("Devyy tool results: {}",json!(results))}),
             );
         }
+        if turn.truncated {
+            input.push(json!({"role":"user","content":RESUME_EDIT}));
+        }
     }
     unreachable!("the final round returns without running tools")
 }
@@ -1999,6 +2049,17 @@ pub async fn chat<R: tauri::Runtime>(
 mod tests {
     use super::*;
     use tauri::test::{mock_builder, mock_context, noop_assets};
+    #[test]
+    fn detects_incomplete_tool_arguments_before_replaying_a_truncated_turn() {
+        let mut call = Call {
+            id: "call_1".into(),
+            name: "write_file".into(),
+            arguments: r#"{"path":"src/main.rs","content":"fn"#.into(),
+        };
+        assert!(!call.is_complete());
+        call.arguments = r#"{"path":"src/main.rs","content":"fn main() {}"}"#.into();
+        assert!(call.is_complete());
+    }
     fn context_at(base: &Path, mode: &str) -> Context {
         Context {
             base: base.canonicalize().unwrap(),
