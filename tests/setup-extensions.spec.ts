@@ -432,12 +432,10 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
   await editor.click();
   await page.keyboard.press(`${mod}+End`);
   await page.keyboard.insertText("hel");
-  await page.keyboard.press("Control+Space");
-  await expect(page.locator(".cm-tooltip-autocomplete")).toContainText("hello");
+  // Typing already starts completion. Restarting it can leave stale options visible.
   await page
-    .locator(".cm-tooltip-autocomplete")
-    .getByRole("option")
-    .filter({ hasText: "hello" })
+    .locator(".cm-tooltip-autocomplete:not(.cm-tooltip-autocomplete-disabled)")
+    .getByRole("option", { name: /hello.*Fixture greeting/ })
     .click();
   await expect(editor).toContainText("hello name");
   await page.keyboard.press(`${mod}+,`);
