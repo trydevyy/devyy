@@ -23,17 +23,57 @@
 - Extension labels resolve default `package.nls.json` strings. The host supports generic language activation and activates custom filesystem providers when their URI scheme is first used.
 - Extension workspace edits honor overwrite and ignore-existing options when creating files in local and custom filesystems.
 
+- fix: use XDG portal file dialogs on Linux by @SamTheDevDE in https://github.com/trydevyy/devyy/pull/69
+
 ### AI providers
 
 - Choose a bundled logo or upload a local PNG, JPEG, or WebP for any AI provider. The logo appears in provider settings, the model picker, and usage.
 - Setup and the AI usage, conversation history, skills, and review screens load on demand, reducing the JavaScript loaded at startup.
 - Opening Conversation History focuses its search field as soon as the panel loads.
 
+- feat: implement AI agent workspace access and context management by @builtbyjonas
+
 ### Devyy Store
 
 - The storefront has a wider layout. The Creator dashboard groups submissions by listing and lets creators start extension and language server updates from an existing listing.
 - Moderators can see the published version and earlier revisions with review notes and dates.
 - Creators can issue and revoke a 90-day publishing token for a published extension. CI uploads use the same review process as browser submissions.
+
+### Dependency updates
+
+- Bump the development-dependencies group with 6 updates by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/52
+- Bump windows-sys from 0.59.0 to 0.61.2 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/51
+- Bump json5 from 0.4.1 to 1.3.8 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/50
+- Bump tokio-tungstenite from 0.29.0 to 0.30.0 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/49
+- Bump the production-dependencies group across 1 directory with 9 updates by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/53
+- Bump @tauri-apps/plugin-dialog from 2.8.4 to 2.9.0 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/47
+- Bump windows-sys from 0.61.2 to 0.101.0 in /installer/src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/46
+- Bump ignore from 0.4.34 to 0.4.35 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/45
+- Bump sha2 from 0.11.2 to 0.11.3 in /installer/src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/43
+- Bump uuid from 1.29.2 to 1.29.3 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/41
+- Bump lucide-react from 1.83.0 to 1.88.0 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/42
+- Bump vite from 8.4.0 to 8.4.1 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/44
+- Bump @vitejs/plugin-react from 6.3.0 to 6.3.1 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/38
+- Bump @tauri-apps/api from 2.12.5 to 2.13.0 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/39
+- Bump zip from 9.8.2 to 9.9.0 in /installer/src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/40
+- Bump russh from 0.65.4 to 0.66.1 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/67
+- Bump the development-dependencies group with 3 updates by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/66
+- Bump @types/node from 26.6.11 to 26.6.12 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/65
+- Bump winreg from 0.55.0 to 0.56.0 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/64
+- Bump vite from 8.4.1 to 8.4.2 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/63
+- Bump the production-dependencies group with 8 updates by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/62
+- Bump motion from 14.14.0 to 15.0.2 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/61
+- Bump zip from 9.8.2 to 9.9.0 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/60
+- Bump serde_json from 1.0.154 to 1.0.157 in /installer/src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/59
+- Bump serde from 1.0.229 to 1.0.230 in /installer/src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/57
+- Bump chrono from 0.4.45 to 0.4.46 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/56
+- Bump @playwright/test from 1.65.1 to 1.66.0 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/55
+- Bump windows-sys from 0.61.2 to 0.101.0 in /src-tauri by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/54
+- chore(deps-dev): bump @tauri-apps/cli from 2.12.6 to 2.13.0 in /installer by @dependabot[bot] in https://github.com/trydevyy/devyy/pull/58
+
+### New Contributors
+
+- @SamTheDevDE made their first contribution in https://github.com/trydevyy/devyy/pull/69
 
 ## v0.4.0
 
