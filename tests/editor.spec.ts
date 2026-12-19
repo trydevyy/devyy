@@ -88,11 +88,13 @@ test("file palette, workspace search, split, preferences and keyboard flow", asy
   await page.keyboard.press(`${mod}+p`);
   const palette = page.getByRole("dialog", { name: "Go to file" });
   await expect(palette).toBeVisible();
-  expect((await palette.boundingBox())!.width).toBeGreaterThanOrEqual(660);
   const result = palette
     .getByRole("option")
     .filter({ hasText: "main.rs" })
     .first();
+  // Wait for the opening animation to settle before measuring the layout.
+  await result.click({ trial: true });
+  expect((await palette.boundingBox())!.width).toBeGreaterThanOrEqual(660);
   const icon = (await result.locator(".material-file-icon").boundingBox())!;
   const text = (await result.locator("strong").boundingBox())!;
   const zoom = await page

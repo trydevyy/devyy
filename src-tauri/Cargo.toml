@@ -25,8 +25,9 @@ ring = "0.17"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 mime_guess = "2"
-tauri = { version = "2", features = ["macos-private-api", "image-png"] }
-tauri-plugin-dialog = "2"
+tauri = { version = "2.13", features = ["macos-private-api", "image-png"] }
+# Respect the desktop's configured file chooser on Linux and BSD.
+tauri-plugin-dialog = { version = "2.9", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
@@ -44,7 +45,7 @@ liblzma = { version = "0.4.9", default-features = false, features = ["static"] }
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["bzip2", "deflate"] }
 zstd = { version = "0.13", default-features = false }
 tar = { version = "0.4.46", default-features = false }
-json5 = "0.4"
+json5 = "1.3"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "process", "sync", "time", "macros", "net"] }
 
@@ -53,9 +54,9 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = "0.3"
-tokio-tungstenite = {version="0.29",features= ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = {version="0.30",features= ["rustls-tls-webpki-roots"] }
 hit = { path = "../third_party/hit" }
-russh = { version = "0.65.2", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.66.1", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "3.0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -90,8 +91,8 @@ version = "3.6.3"
 features = ["sync-secret-service", "crypto-rust", "vendored"]
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
+winreg = "0.56"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
 
 [patch.crates-io]
 # GTK 3 requires glib 0.18. Carry the RUSTSEC-2024-0429 fix from 0.20.
@@ -100,9 +101,9 @@ glib = { path = "../third_party/glib" }
 portable-pty = { path = "../third_party/portable-pty" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
-webkit2gtk = { version = "2.0.2", features = ["v2_16"] }
+webkit2gtk = { version = "3", features = ["v2_16"] }
 x11-dl = "2.21"

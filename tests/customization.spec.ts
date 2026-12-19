@@ -17,9 +17,13 @@ import { test, expect, type Page } from "@playwright/test";
 import { chooseOption } from "./controls";
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 async function settings(page: Page, tab = "Appearance") {
-  await page.keyboard.press(`${mod}+,`);
-  await page.getByRole("tab", { name: tab, exact: true }).click();
-  return page.getByRole("dialog", { name: "Preferences", exact: true });
+  await page.getByRole("button", { name: "Preferences", exact: true }).click();
+  const preferences = page.getByRole("dialog", {
+    name: "Preferences",
+    exact: true,
+  });
+  await preferences.getByRole("tab", { name: tab, exact: true }).click();
+  return preferences;
 }
 test("interface text and scale persist independently of editor text", async ({
   page,
