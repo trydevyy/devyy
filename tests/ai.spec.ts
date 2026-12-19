@@ -1341,18 +1341,13 @@ test("problem rows and the Problems tab drag live diagnostic snapshots into the 
   page,
 }) => {
   await fixture(page);
-  await page.keyboard.press(`${mod}+o`);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as { aiFixture: { calls: { command: string }[] } }
-          ).aiFixture.calls.filter((c) => c.command === "terminal_create")
-            .length,
-      ),
-    )
-    .toBeGreaterThan(0);
+  await page
+    .getByRole("tabpanel", { name: "terminal", exact: true })
+    .getByRole("button", { name: "Open a folder", exact: true })
+    .click();
+  await expect(page.locator(".editor-document.visible .cm-content")).toHaveText(
+    "fn main() {}",
+  );
   await start(page);
   await control(page, "problems");
   const tab = page.getByRole("tab", { name: /^problems/i });
