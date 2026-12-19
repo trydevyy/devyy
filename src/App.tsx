@@ -1439,7 +1439,8 @@ export default function App() {
       const rawPath = (file as any).path as string | undefined;
       if (isArchivePath(file.name)) {
         if (native && rawPath) await openArchive(rawPath, true);
-        else notify("Use Open an archive to select this file in the desktop app.");
+        else
+          notify("Use Open an archive to select this file in the desktop app.");
         return;
       }
       const root = wsRef.current.root;
@@ -1730,7 +1731,19 @@ export default function App() {
         filters: [
           {
             name: "Archives",
-            extensions: ["zip", "7z", "tar", "gz", "tgz", "zst", "tzst", "bz2", "tbz2", "xz", "txz"],
+            extensions: [
+              "zip",
+              "7z",
+              "tar",
+              "gz",
+              "tgz",
+              "zst",
+              "tzst",
+              "bz2",
+              "tbz2",
+              "xz",
+              "txz",
+            ],
           },
         ],
       });
@@ -1761,7 +1774,8 @@ export default function App() {
                   "read_file",
                   { path },
                 ).catch((error: unknown) => {
-                  if (!/^(BINARY_FILE|LARGE_FILE):/.test(String(error))) throw error;
+                  if (!/^(BINARY_FILE|LARGE_FILE):/.test(String(error)))
+                    throw error;
                   previewKind = "binary";
                   return { content: "", modified: "" };
                 });
@@ -5255,7 +5269,11 @@ export default function App() {
             onClick={() => setActive("")}
             aria-label="devyy home"
           >
-            <Asterisk className="devyy-accent-mark" size={19} strokeWidth={2.2} />
+            <Asterisk
+              className="devyy-accent-mark"
+              size={19}
+              strokeWidth={2.2}
+            />
             <span>devyy</span>
           </button>
           <span className="title-divider" data-tauri-drag-region />
@@ -6378,7 +6396,11 @@ export default function App() {
               ) : (
                 <div className="welcome">
                   <div className="welcome-eyebrow">
-                    <Asterisk className="devyy-accent-mark" size={54} aria-hidden="true" />
+                    <Asterisk
+                      className="devyy-accent-mark"
+                      size={54}
+                      aria-hidden="true"
+                    />
                   </div>
                   <div className="welcome-layout">
                     <div className="welcome-intro">

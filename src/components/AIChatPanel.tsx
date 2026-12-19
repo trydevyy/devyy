@@ -633,7 +633,9 @@ function AIChatPanel({
               data-escape-scope="active"
             >
               <Suspense
-                fallback={<Skeleton variant="inline" label="Loading conversations" />}
+                fallback={
+                  <Skeleton variant="inline" label="Loading conversations" />
+                }
               >
                 <AISessionsView
                   canCheckpoint={Boolean(cwd)}

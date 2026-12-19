@@ -1473,12 +1473,7 @@ function matches(ext, event) {
 async function activateEvent(event) {
   const result = await Promise.allSettled(
     [...extensions.values()]
-      .filter(
-        (ext) =>
-          !ext.active &&
-          ext !== current() &&
-          matches(ext, event),
-      )
+      .filter((ext) => !ext.active && ext !== current() && matches(ext, event))
       .map((ext) => activate(ext)),
   );
   return result
@@ -1614,7 +1609,12 @@ const methods = {
   },
   async fileOperations(params) {
     const result = await runtime.methods.fileOperations(params);
-    if (params.files?.some((operation) => operation.kind === "create" || operation.kind === "rename")) {
+    if (
+      params.files?.some(
+        (operation) =>
+          operation.kind === "create" || operation.kind === "rename",
+      )
+    ) {
       void checkWorkspaceContents().catch((error) =>
         emit("output", { name: "Extension activation", text: String(error) }),
       );

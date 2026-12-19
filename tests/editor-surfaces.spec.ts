@@ -750,13 +750,16 @@ test("New Window invokes the independent launcher", async ({ page }) => {
       new CustomEvent("devyy-native-command", { detail: "new-window" }),
     ),
   );
-  await expect.poll(() =>
-    page.evaluate(() =>
-      (window as any).surfaceFixture.calls.filter(
-        ({ command }: { command: string }) => command === "open_new_window",
-      ).length,
-    ),
-  ).toBe(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as any).surfaceFixture.calls.filter(
+            ({ command }: { command: string }) => command === "open_new_window",
+          ).length,
+      ),
+    )
+    .toBe(1);
   await expect(
     page.getByRole("button", { name: "Choose workspace" }),
   ).toContainText("Fixture");
@@ -781,7 +784,9 @@ test("a desktop archive target opens only the extracted project", async ({
   ).toContainText("Extracted sample");
   const opened = await page.evaluate(() =>
     (window as any).surfaceFixture.calls
-      .filter(({ command }: { command: string }) => command === "open_workspace")
+      .filter(
+        ({ command }: { command: string }) => command === "open_workspace",
+      )
       .map(({ args }: { args: { path: string } }) => args.path),
   );
   expect(opened).toEqual(["/downloads/sample"]);
@@ -802,7 +807,9 @@ test("large files warn before loading a paged hex preview", async ({
   await expect(hex).toContainText("000000  00 41 ff");
   await expect(preview.getByRole("button")).toHaveCount(0);
   await expect(preview.getByRole("textbox")).toHaveCount(0);
-  await hex.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await hex.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
   await expect(hex).toContainText("001000  42");
 });
 

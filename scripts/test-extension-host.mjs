@@ -561,20 +561,35 @@ test("wildcard startup precedes startup-finished while generic language activati
     { activationEvents: ["onLanguage"], displayName: "%displayName%" },
     "exports.activate = (ctx) => require('vscode').commands.registerCommand('test.localized', () => ctx.extension.packageJSON.displayName);",
   );
-  await writeFile(path.join(language.installPath, "package.nls.json"), JSON.stringify({
-    displayName: { message: "Any language" },
-  }));
+  await writeFile(
+    path.join(language.installPath, "package.nls.json"),
+    JSON.stringify({
+      displayName: { message: "Any language" },
+    }),
+  );
   const idle = await f.request("initialize", {
     storageRoot: f.root,
     extensions: [wildcard, startup, language],
     deferWorkspaceActivation: true,
   });
-  assert.deepEqual(idle.map(({ status }) => status), ["idle", "idle", "idle"]);
+  assert.deepEqual(
+    idle.map(({ status }) => status),
+    ["idle", "idle", "idle"],
+  );
   const started = await f.request("activateWorkspace");
-  assert.deepEqual(started.map(({ status }) => status), ["active", "active", "idle"]);
+  assert.deepEqual(
+    started.map(({ status }) => status),
+    ["active", "active", "idle"],
+  );
   const opened = await f.request("activateLanguage", { language: "python" });
-  assert.deepEqual(opened.map(({ status }) => status), ["active", "active", "active"]);
-  assert.equal(await f.request("command", { id: "test.localized" }), "Any language");
+  assert.deepEqual(
+    opened.map(({ status }) => status),
+    ["active", "active", "active"],
+  );
+  assert.equal(
+    await f.request("command", { id: "test.localized" }),
+    "Any language",
+  );
 });
 
 test(
@@ -673,11 +688,17 @@ test("workspaceContains activates when an extension creates its project marker",
   });
   assert.equal(initial[0].status, "idle");
   await f.request("fileOperations", {
-    files: [{ kind: "create", uri: pathToFileURL(path.join(project, "project.marker")).href }],
+    files: [
+      {
+        kind: "create",
+        uri: pathToFileURL(path.join(project, "project.marker")).href,
+      },
+    ],
   });
   await waitForHostEvent(
     f,
-    (event) => event.event === "extensionStatus" &&
+    (event) =>
+      event.event === "extensionStatus" &&
       event.payload.id === extension.id &&
       event.payload.status === "active",
   );
@@ -1131,7 +1152,9 @@ test("custom filesystem requests activate the provider for their URI scheme", as
     extensions: [extension],
   });
   assert.equal(initial[0].status, "idle");
-  const document = await f.request("readDocument", { uri: "fixture:/test.txt" });
+  const document = await f.request("readDocument", {
+    uri: "fixture:/test.txt",
+  });
   assert.equal(document.text, "from lazy provider");
   assert.equal((await f.request("status"))[0].status, "active");
 });
