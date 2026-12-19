@@ -2276,18 +2276,20 @@ test("default-app settings use native associations and imported editors show the
   ).toBeDisabled();
   await page.getByRole("tab", { name: "Setup & import", exact: true }).click();
   const icons = page.locator(".import-sources .ide-import-icon");
-  await expect(icons).toHaveCount(2);
+  await expect(icons.filter({ visible: true })).toHaveCount(2);
+  const images = page.locator(
+    ".import-sources :is(img.ide-import-icon, .ide-import-icon > img)",
+  );
   await expect
     .poll(() =>
-      icons.evaluateAll((images) =>
-        images.every(
-          (img) =>
-            (img as HTMLImageElement).complete &&
-            (img as HTMLImageElement).naturalWidth > 0,
-        ),
+      images.evaluateAll(
+        (elements) =>
+          elements.filter(
+            (img) => img instanceof HTMLImageElement && img.naturalWidth > 0,
+          ).length,
       ),
     )
-    .toBe(true);
+    .toBe(2);
 });
 
 test("Antigravity and OpenCode providers display real logos, models, and CLI notices", async ({
@@ -2646,7 +2648,13 @@ test("provider logos can be selected, uploaded, and reset", async ({
   });
   await expect(logo).toHaveText("Uploaded image");
   await save.click();
-  const uploaded = 'img[src^="data:image/png;base64,"]';
+  // Native Linux displays the uploaded logo on a canvas.
+  const source = 'img.ai-provider-logo[src^="data:image/png;base64,"]';
+  const canvas =
+    '.ai-provider-logo:has(> img[src^="data:image/png;base64,"]) > canvas';
+  const uploaded = page
+    .locator(`${source}, ${canvas}`)
+    .filter({ visible: true });
   await expect(providerTab.locator(uploaded)).toBeVisible();
 
   await page
