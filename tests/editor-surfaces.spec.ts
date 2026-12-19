@@ -501,7 +501,6 @@ test("Codex and Claude panels open in the editor and settings render their decla
     method: "openSettings",
     params: { query: "claudeCode.useTerminal" },
   });
-  await settings.getByRole("button", { name: /Claude Code/ }).click();
   await expect(
     settings.getByRole("switch", {
       name: "Use Terminal",
