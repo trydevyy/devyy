@@ -25,9 +25,9 @@ ring = "0.17"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 mime_guess = "2"
-tauri = { version = "2", features = ["macos-private-api", "image-png"] }
+tauri = { version = "2.13", features = ["macos-private-api", "image-png"] }
 # Respect the desktop's configured file chooser on Linux and BSD.
-tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
+tauri-plugin-dialog = { version = "2.9", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
@@ -90,9 +90,9 @@ glib = { path = "../third_party/glib" }
 portable-pty = { path = "../third_party/portable-pty" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 raw-window-handle = "0.6"
 wayland-client = { version = "0.31.15", features = ["system"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
-webkit2gtk = { version = "2.0.2", features = ["v2_16"] }
+webkit2gtk = { version = "3", features = ["v2_16"] }
 x11-dl = "2.21"
