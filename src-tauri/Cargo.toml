@@ -26,7 +26,8 @@ percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 mime_guess = "2"
 tauri = { version = "2", features = ["macos-private-api", "image-png"] }
-tauri-plugin-dialog = "2"
+# Respect the desktop's configured file chooser on Linux and BSD.
+tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }

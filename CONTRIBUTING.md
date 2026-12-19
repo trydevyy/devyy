@@ -31,6 +31,8 @@ Run `make help` for individual formatting, static-analysis, test, build, and pac
 
 On Linux without a display, run the native tests with `xvfb-run -a`. For the opt-in live integrations and workspace benchmark, install Node.js, clangd, Python with debugpy, and python-lsp-server, then run `cargo test --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture`. These tests can download packages from Open VSX. The [roadmap](ROADMAP.md) describes additional extension compatibility fixtures.
 
+On Linux, file and folder dialogs use XDG Desktop Portal so the desktop can select its preferred file chooser. Install `xdg-desktop-portal` and a backend that provides the FileChooser portal, such as `xdg-desktop-portal-kde` or `xdg-desktop-portal-gtk`, and ensure they are available in your user session.
+
 Keep changes focused and describe the platforms you tested. Include screenshots for UI changes when useful. Keep personal paths, tokens, and user data out of logs or screenshots you share. Dependency or licensing changes should preserve the generated credits and notices.
 
 ## Package locally
