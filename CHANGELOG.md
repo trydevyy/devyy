@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.0 (in development)
+## v0.5.0 (2026-12-20)
 
 ### Editor and workbench
 
