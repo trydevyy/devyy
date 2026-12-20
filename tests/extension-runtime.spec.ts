@@ -276,7 +276,7 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
             }
             if (method === "fileOperations") {
               const files = params.files as { uri?: string }[];
-              if (params.relocate) return files;
+              if (params.relocate || params.restoration) return files;
               return !files.some(({ uri }) => uri === "file:///missing.txt");
             }
             if (method === "workspaceEditHistory") return true;
@@ -923,6 +923,29 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect(deletion).toBeVisible();
   await deletion.getByRole("button", { name: "Discard and delete" }).click();
   await expect(page.getByRole("tab", { name: "mixed.txt" })).toHaveCount(0);
+  await workbenchRequest("workspaceRestoreDocument", {
+    restoration: "restore-mixed",
+    uri: "memory:/mixed.txt",
+    diskText: "original",
+    operation: { kind: "create", uri: "memory:/mixed.txt" },
+    tab: {
+      path: "memory:/mixed.txt",
+      index: 0,
+      active: false,
+      text: "updated",
+    },
+  });
+  await expect(page.getByRole("tab", { name: "mixed.txt" })).toBeVisible();
+  await expect(mixedText).toHaveText("updated");
+  await expect.poll(latestEditorState).toMatchObject({
+    documents: expect.arrayContaining([
+      expect.objectContaining({
+        uri: "memory:/mixed.txt",
+        text: "updated",
+        isDirty: true,
+      }),
+    ]),
+  });
   const modified = "file:///modified.cells";
   await workbenchRequest("diff", {
     original: { uri: notebook.uri, text: "old cell" },

@@ -27,6 +27,7 @@
 - Workspace edits can create a resource and then edit it, or rename a closed resource and edit it at the destination. This includes text edits and notebook structure changes.
 - Workspace edits can rename or delete live text and notebook documents. Renames carry unsaved contents to the destination, and deletions ask before discarding unsaved changes.
 - Undo and redo supported extension workspace edits as a group across local files, text buffers, and notebook cells. Devyy checks for external file changes before replaying the group.
+- Workspace undo restores deleted open text files and notebooks, including their tabs and unsaved content. Redo checks that neither the restored file nor its live content changed.
 
 ## v0.5.0 (2026-12-20)
 

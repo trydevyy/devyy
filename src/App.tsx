@@ -2727,17 +2727,32 @@ export default function App() {
         );
         if (
           p.historyReplay &&
-          dirtyDeletes.some(
-            ({ tab }) =>
-              !(
-                p.historyText as { uri: string; text?: string }[] | undefined
-              )?.some(
-                ({ uri, text }) =>
-                  pathFor(uri) === tab.path &&
-                  text === tab.content &&
-                  !tab.notebook,
-              ),
-          )
+          dirtyDeletes.some(({ tab }) => {
+            if (tab.notebook) {
+              const expected = p.historyNotebook as
+                | {
+                    uri: string;
+                    cells: { id: string; text: string }[];
+                  }
+                | undefined;
+              return (
+                !expected ||
+                expected.uri !== tab.notebook.uri ||
+                expected.cells.length !== tab.notebook.cells.length ||
+                tab.notebook.cells.some(
+                  ({ id, text }, index) =>
+                    expected.cells[index].id !== id ||
+                    expected.cells[index].text !== text,
+                )
+              );
+            }
+            return !(
+              p.historyText as { uri: string; text?: string }[] | undefined
+            )?.some(
+              ({ uri, text }) =>
+                pathFor(uri) === tab.path && text === tab.content,
+            );
+          })
         )
           return false;
         if (
@@ -2781,6 +2796,34 @@ export default function App() {
           relocate: true,
           expectedChanges: changes,
           historyId: p.historyId,
+          ...(p.historyId
+            ? {
+                openTabs: sources.flatMap(({ tab, to }) => {
+                  const uri = changes.find(
+                    ({ from }) => pathFor(from) === tab.path,
+                  )?.from;
+                  if (!uri || to) return [];
+                  return [
+                    {
+                      uri,
+                      path: tab.path,
+                      active: activeRef.current === tab.path,
+                      index: tabsRef.current.findIndex(
+                        ({ path }) => path === tab.path,
+                      ),
+                      ...(tab.notebook
+                        ? {}
+                        : {
+                            text: tab.content,
+                            dirty: tabIsDirty(tab),
+                            languageId: tab.languageId,
+                            readOnly: tab.readOnly,
+                          }),
+                    },
+                  ];
+                }),
+              }
+            : {}),
         });
         if (!applied.length || root !== wsRef.current.root) return applied;
         for (const { tab, to } of sources) {
@@ -2834,6 +2877,77 @@ export default function App() {
         publishExtensionState.current();
         if (root !== "demo") void refresh(true);
         return applied;
+      }
+      case "workspaceRestoreDocument": {
+        const root = wsRef.current.root;
+        const uri = String(p.uri);
+        const notebook = p.notebook as NotebookPreview | undefined;
+        const original = p.tab as {
+          path: string;
+          index: number;
+          active: boolean;
+          text?: string;
+          languageId?: string;
+          readOnly?: boolean;
+        };
+        const localPath = notebook ? undefined : pathFromUri(uri, root);
+        const path = notebook ? original.path : (localPath ?? uri);
+        const occupied = () =>
+          tabsRef.current.some(
+            (tab) =>
+              tab.path === path ||
+              tab.extensionUri === uri ||
+              tab.notebook?.uri === uri,
+          );
+        if (occupied()) return false;
+        await publishExtensionTabsNow();
+        if (root !== wsRef.current.root || occupied()) return false;
+        const applied = await hostRequest<unknown[]>("fileOperations", {
+          files: [p.operation],
+          reportApplied: true,
+          restoration: p.restoration,
+        });
+        if (!applied.length) return false;
+        if (root !== wsRef.current.root || occupied()) return true;
+        const currentFile =
+          localPath && native
+            ? await invoke<{ content: string; modified: string }>("read_file", {
+                path: localPath,
+              }).catch(() => undefined)
+            : undefined;
+        if (root !== wsRef.current.root || occupied()) return true;
+        const saved = currentFile?.content ?? String(p.diskText ?? "");
+        const restored: Tab = notebook
+          ? {
+              path,
+              notebook,
+              readOnly: true,
+              content: "",
+              saved: "",
+              modified: "",
+            }
+          : {
+              path,
+              extensionUri: localPath ? undefined : uri,
+              content: original.text ?? saved,
+              saved,
+              modified: currentFile?.modified ?? "",
+              languageId: original.languageId,
+              readOnly: original.readOnly,
+            };
+        const next = [...tabsRef.current];
+        next.splice(original.index, 0, restored);
+        tabsRef.current = next;
+        setTabs(next);
+        if (original.active || !activeRef.current) {
+          activeRef.current = path;
+          setActive(path);
+        }
+        if (localPath) connectWorkspaceDocument(path);
+        await afterWorkspacePaint();
+        await publishExtensionTabsNow();
+        if (root !== "demo") void refresh(true);
+        return true;
       }
       case "applyEdit": {
         const root = wsRef.current.root;

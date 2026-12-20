@@ -172,6 +172,7 @@ module.exports = function installRuntime(api, host) {
   let activeNotebookEditor;
   let managedUris = new Set();
   const relocatedResources = new Map();
+  const workspaceRestorations = new Map();
   const environments = new Map();
   function position(value) {
     return new Position(value.line, value.character);
@@ -1185,7 +1186,7 @@ module.exports = function installRuntime(api, host) {
       throw error;
     }
   }
-  async function captureFileHistory(journal, op) {
+  async function captureFileHistory(journal, op, openTabs = []) {
     if (!journal?.valid) return;
     try {
       const from = Uri.revive(op.kind === "rename" ? op.oldUri : op.uri);
@@ -1197,11 +1198,43 @@ module.exports = function installRuntime(api, host) {
         (to &&
           (before === null || (await workspaceFileSnapshot(to)) !== null)) ||
         (op.kind === "create" && before !== null) ||
-        (op.kind === "delete" &&
-          (before === null || liveResourceChanges(op).length))
+        (op.kind === "delete" && before === null)
       )
         throw new Error("This file operation cannot be replayed safely.");
-      return { kind: "file", op, from, to, before };
+      let live;
+      if (op.kind === "delete" && liveResourceChanges(op).length) {
+        const key = from.toString();
+        const document = documents.get(key);
+        const notebook = notebookDocuments.get(key);
+        const tab = openTabs.find(({ uri }) => uri === key);
+        live = {
+          document,
+          notebook,
+          tab,
+          text: tab?.text ?? document?.getText(),
+          dirty: tab?.dirty ?? document?.isDirty,
+          cells: notebook?.getCells().map((cell) => ({
+            cell,
+            text: cell.document.getText(),
+            outputs: cell.outputs,
+          })),
+        };
+        journal.diskBytes +=
+          (live.text?.length ?? 0) +
+          (live.cells ?? []).reduce(
+            (length, { text }) => length + text.length,
+            0,
+          );
+        if (journal.diskBytes > 8 * 1024 * 1024)
+          throw new Error(
+            "Open document recovery exceeds workspace history limits.",
+          );
+      }
+      const mode =
+        op.kind === "delete"
+          ? (await fs.promises.stat(from.fsPath)).mode & 0o777
+          : undefined;
+      return { kind: "file", op, from, to, before, mode, live };
     } catch {
       journal.valid = false;
     }
@@ -1229,6 +1262,7 @@ module.exports = function installRuntime(api, host) {
     operation,
     historyId,
     historyReplay = false,
+    restoredNotebook,
   ) {
     const changes = liveResourceChanges(operation);
     if (changes.length) {
@@ -1255,6 +1289,7 @@ module.exports = function installRuntime(api, host) {
                 uri: from,
                 text: documents.get(from)?.getText(),
               })),
+              historyNotebook: restoredNotebook,
             }
           : {}),
       });
@@ -1272,6 +1307,61 @@ module.exports = function installRuntime(api, host) {
       reportApplied: true,
       historyId,
     });
+  }
+  function restoreLiveDocument({ from, live }) {
+    const key = from.toString();
+    if (live.notebook) {
+      live.notebook.isClosed = false;
+      notebookDocuments.set(key, live.notebook);
+      for (const { document } of live.notebook.getCells()) {
+        document.isClosed = false;
+        documents.set(document.uri.toString(), document);
+        documentOpened.fire(document);
+      }
+      event("workspace.onDidOpenNotebookDocument").fire(live.notebook);
+    }
+    if (live.document) {
+      live.document.isClosed = false;
+      live.document.isDirty = live.dirty;
+      if (live.document.getText() !== live.text) {
+        live.document._set(live.text);
+        live.document.version++;
+        live.document.eol = live.text.includes("\r\n") ? 2 : 1;
+      }
+      documents.set(key, live.document);
+      if (live.tab) managedUris.add(key);
+      documentOpened.fire(live.document);
+    }
+  }
+  async function restoreDeletedResource(step, operation) {
+    const key = step.from.toString();
+    if (notebookDocuments.has(key) || documents.has(key)) return false;
+    const restoration = String(++serial);
+    workspaceRestorations.set(restoration, step);
+    try {
+      if (!step.live.tab)
+        return (
+          (
+            await runtime.methods.fileOperations({
+              files: [operation],
+              reportApplied: true,
+              restoration,
+            })
+          ).length === 1
+        );
+      return await request("workspaceRestoreDocument", {
+        restoration,
+        uri: key,
+        operation,
+        tab: step.live.tab,
+        notebook: step.live.notebook
+          ? notebookPreview(step.live.notebook)
+          : undefined,
+        diskText: Buffer.from(step.before, "base64").toString("utf8"),
+      });
+    } finally {
+      workspaceRestorations.delete(restoration);
+    }
   }
   function workspaceFileTransition({ from, to, before, op }, undoing) {
     const after = op.kind === "create" ? (op.contents ?? "") : null;
@@ -1304,11 +1394,30 @@ module.exports = function installRuntime(api, host) {
           ? { kind: "rename", oldUri: to, newUri: from }
           : op.kind === "create"
             ? { kind: "delete", uri: from }
-            : { kind: "create", uri: from, contents: before };
+            : { kind: "create", uri: from, contents: before, mode: step.mode };
+      if (undoing && step.live) return restoreDeletedResource(step, operation);
       if (operation.kind === "delete") {
         const doc = documents.get(from.toString());
         const notebook = notebookDocuments.get(from.toString());
-        if (
+        if (step.live) {
+          const live = step.live;
+          if (
+            doc !== live.document ||
+            notebook !== live.notebook ||
+            (doc && doc.getText() !== live.text) ||
+            (notebook &&
+              (!sameSequence(
+                notebook.getCells(),
+                live.cells.map(({ cell }) => cell),
+              ) ||
+                live.cells.some(
+                  ({ cell, text, outputs }) =>
+                    cell.document.getText() !== text ||
+                    cell.outputs !== outputs,
+                )))
+          )
+            return false;
+        } else if (
           notebook?.isDirty ||
           (doc &&
             doc.getText() !==
@@ -1322,6 +1431,15 @@ module.exports = function installRuntime(api, host) {
         operation,
         undefined,
         true,
+        step.live?.notebook
+          ? {
+              uri: from.toString(),
+              cells: step.live.cells.map(({ cell, text }) => ({
+                id: notebookCellId(cell),
+                text,
+              })),
+            }
+          : undefined,
       );
       return Array.isArray(applied) && applied.length === 1;
     }
@@ -2189,7 +2307,11 @@ module.exports = function installRuntime(api, host) {
       if (replayingWorkspaceEdit) return false;
       const entries = edit.entries();
       const journal =
-        edit.fileOperations.length && entries.some(([, edits]) => edits.length)
+        edit.fileOperations.length &&
+        (entries.some(([, edits]) => edits.length) ||
+          edit.fileOperations.some(
+            (op) => op.kind === "delete" && liveResourceChanges(op).length,
+          ))
           ? { id: String(++serial), owner: own(), steps: [], valid: true }
           : undefined;
       if (journal) workspaceJournals.set(journal.id, journal);
@@ -2243,7 +2365,7 @@ module.exports = function installRuntime(api, host) {
             success &&
             journal.valid &&
             journal.steps.some(({ kind }) => kind === "file") &&
-            journal.steps.some(({ kind }) => kind !== "file") &&
+            journal.steps.some((step) => step.kind !== "file" || step.live) &&
             !journal.steps.some(
               (step) =>
                 step.kind === "notebook" &&
@@ -2338,6 +2460,7 @@ module.exports = function installRuntime(api, host) {
     writeFile: (uri, content, options) =>
       fs.promises.writeFile(uri.fsPath, content, {
         flag: options?.overwrite === false ? "wx" : "w",
+        mode: options?.mode,
       }),
     isWritableFileSystem: (scheme) =>
       scheme === "file"
@@ -4586,7 +4709,18 @@ module.exports = function installRuntime(api, host) {
         relocate = false,
         expectedChanges,
         historyId,
+        openTabs,
+        restoration,
       }) {
+        const restored = workspaceRestorations.get(restoration);
+        if (
+          restoration &&
+          (!restored ||
+            files.length !== 1 ||
+            files[0].kind !== "create" ||
+            Uri.revive(files[0].uri).toString() !== restored.from.toString())
+        )
+          throw new Error("The document restoration is no longer available.");
         if (relocate && (files.length !== 1 || files[0].kind === "create"))
           throw new Error("Expected one rename or delete operation.");
         const changes = relocate ? liveResourceChanges(files[0]) : [];
@@ -4647,7 +4781,7 @@ module.exports = function installRuntime(api, host) {
             applied.push(operation);
           };
           for (const op of files) {
-            const step = await captureFileHistory(journal, op);
+            const step = await captureFileHistory(journal, op, openTabs);
             const revive = (u) => Uri.revive(u);
             if (op.kind === "create") {
               const u = revive(op.uri);
@@ -4655,9 +4789,10 @@ module.exports = function installRuntime(api, host) {
               try {
                 await api.workspace.fs.writeFile(
                   u,
-                  Buffer.from(op.contents ?? "", "base64"),
+                  Buffer.from(restored?.before ?? op.contents ?? "", "base64"),
                   {
                     overwrite,
+                    mode: restored?.mode ?? op.mode,
                   },
                 );
               } catch (error) {
@@ -4670,6 +4805,7 @@ module.exports = function installRuntime(api, host) {
                 throw error;
               }
               record(op, step);
+              if (restored) restoreLiveDocument(restored);
               event("workspace.onDidCreateFiles").fire({ files: [u] });
             } else if (op.kind === "delete") {
               const u = revive(op.uri);
