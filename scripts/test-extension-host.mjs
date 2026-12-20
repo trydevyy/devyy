@@ -3387,13 +3387,18 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     { activationEvents: ["*"] },
     `
     const v = require('vscode');
-    let captured;
+    let captured, initialCell;
     const events = [];
     const edits = [];
+    const structuralChanges = [];
     exports.activate = () => {
       v.workspace.onDidChangeNotebookDocument(({cellChanges}) => {
         for (const change of cellChanges)
           if (change.document) edits.push(change.document.getText());
+      });
+      v.workspace.onDidChangeNotebookDocument(({contentChanges}) => {
+        for (const {range, addedCells, removedCells} of contentChanges)
+          structuralChanges.push([range.start, range.end, addedCells.length, removedCells.length]);
       });
       v.commands.registerCommand('tabs.edits', () => edits);
       const controller = v.notebooks.createNotebookController('fixture', 'fixture-cells', 'Fixture', async ([cell]) => {
@@ -3411,7 +3416,34 @@ test("notebook and diff tabs expose their resources and close targets", async (t
       v.commands.registerCommand('tabs.notebook', async () => {
         const doc = await v.workspace.openNotebookDocument(v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, 'before.cells'));
         const editor = await v.window.showNotebookDocument(doc);
+        initialCell = doc.cellAt(0);
         return {text: editor.notebook.cellAt(0).document.getText(), sameEditor: editor === v.window.activeNotebookEditor};
+      });
+      v.commands.registerCommand('tabs.structure', () => ({
+        index: initialCell.index,
+        sameCell: initialCell.notebook.cellAt(initialCell.index) === initialCell,
+        uri: initialCell.document.uri.toString(),
+        closed: initialCell.document.isClosed,
+        changes: structuralChanges.splice(0),
+      }));
+      v.commands.registerCommand('tabs.insert', async index => {
+        const edit = new v.WorkspaceEdit();
+        edit.set(initialCell.notebook.uri, [v.NotebookEdit.insertCells(index, [
+          new v.NotebookCellData(v.NotebookCellKind.Code, 'from extension', 'python'),
+        ])]);
+        return v.workspace.applyEdit(edit);
+      });
+      v.commands.registerCommand('tabs.replace', async (index, replacement, invalid) => {
+        const doc = initialCell.notebook;
+        const cell = doc.cellAt(index);
+        const range = new v.NotebookRange(index, index + 1);
+        const edit = new v.WorkspaceEdit();
+        const edits = [replacement === null ? v.NotebookEdit.deleteCells(range) :
+          v.NotebookEdit.replaceCells(range, [new v.NotebookCellData(v.NotebookCellKind.Code, replacement, 'python')])];
+        if (invalid) edits.push(v.NotebookEdit.deleteCells(new v.NotebookRange(40, 41)));
+        edit.set(doc.uri, edits);
+        const applied = await v.workspace.applyEdit(edit);
+        return {applied, index: cell.index, closed: cell.document.isClosed};
       });
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
@@ -3484,8 +3516,10 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   const opening = command("tabs.notebook");
   const show = await next("showNotebook");
   const { notebook } = show.params;
+  const firstId = notebook.cells[0].id;
   assert.deepEqual(notebook.cells, [
     {
+      id: firstId,
       kind: 2,
       languageId: "python",
       text: "before.cells",
@@ -3520,14 +3554,17 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   assert.equal(notebook.runnable, true);
   await f.request("notebookEdit", {
     ...identity,
-    cells: [{ index: 0, text: "print(2)" }],
+    cells: [{ id: firstId, text: "print(2)" }],
   });
   assert.deepEqual(await command("tabs.edits"), ["print(2)"]);
-  assert.equal(await f.request("notebookRun", { ...identity, index: 0 }), true);
+  assert.equal(
+    await f.request("notebookRun", { ...identity, id: firstId }),
+    true,
+  );
   const output = await waitForHostEvent(
     f,
     ({ event, payload }) =>
-      event === "notebookState" && payload.index === 0 && !payload.running,
+      event === "notebookState" && payload.id === firstId && !payload.running,
   );
   assert.deepEqual(output.outputs, [
     { mime: "application/vnd.code.notebook.stdout", value: "Running print(2)" },
@@ -3548,12 +3585,70 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   );
   await f.request("notebookEdit", {
     ...identity,
-    cells: [{ index: 0, text: "unsaved draft" }],
+    cells: [{ id: firstId, text: "unsaved draft" }],
   });
   await writeFile(left, "external change");
   await assert.rejects(f.request("notebookSave", identity), /changed on disk/);
   assert.equal(await readFile(left, "utf8"), "external change");
   await writeFile(left, saved);
+  assert.equal(await f.request("notebookSave", identity), true);
+
+  const beforeMove = await command("tabs.structure");
+  const inserted = await f.request("notebookStructure", {
+    ...identity,
+    edit: { kind: "insert", after: firstId, cellKind: 1 },
+  });
+  assert.notEqual(inserted, firstId);
+  await f.request("notebookStructure", {
+    ...identity,
+    edit: { kind: "move", id: inserted, direction: -1 },
+  });
+  assert.deepEqual(await command("tabs.structure"), {
+    ...beforeMove,
+    index: 1,
+    sameCell: true,
+    closed: false,
+    changes: [
+      [1, 1, 1, 0],
+      [1, 2, 0, 1],
+      [0, 0, 1, 0],
+    ],
+  });
+  assert.equal(await command("tabs.insert", [99]), false);
+  assert.equal(await command("tabs.insert", [0]), true);
+  assert.deepEqual(await command("tabs.replace", [0, null, true]), {
+    applied: false,
+    index: 0,
+    closed: false,
+  });
+  const reordered = f.events.findLast(
+    ({ event }) => event === "notebookStructure",
+  ).payload.cells;
+  assert.deepEqual(
+    reordered.map(({ text }) => text),
+    ["from extension", "", "unsaved draft"],
+  );
+  assert.equal(reordered[2].id, firstId);
+  assert.deepEqual(reordered[2].outputs, output.outputs);
+  await f.request("notebookEdit", {
+    ...identity,
+    cells: [{ id: inserted, text: "# Reordered" }],
+  });
+  assert.equal(await f.request("notebookSave", identity), true);
+  assert.deepEqual(
+    JSON.parse(await readFile(left, "utf8")).map(({ source }) => source),
+    ["from extension", "# Reordered", "unsaved draft"],
+  );
+  assert.deepEqual(await command("tabs.replace", [0, "replacement", false]), {
+    applied: true,
+    index: -1,
+    closed: true,
+  });
+  assert.deepEqual(await command("tabs.replace", [0, null, false]), {
+    applied: true,
+    index: -1,
+    closed: true,
+  });
   assert.equal(await f.request("notebookSave", identity), true);
 
   const diff = command("tabs.diff", [left, right]);
@@ -3631,7 +3726,7 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   await assert.rejects(
     f.request("notebookEdit", {
       ...identity,
-      cells: [{ index: 0, text: "stale" }],
+      cells: [{ id: firstId, text: "stale" }],
     }),
     /no longer open/,
   );

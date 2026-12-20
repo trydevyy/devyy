@@ -474,6 +474,7 @@ pub async fn extension_host_request(
         "editorState",
         "editorViewport",
         "notebookEdit",
+        "notebookStructure",
         "notebookSave",
         "notebookRun",
         "documentWillSave",

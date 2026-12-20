@@ -184,7 +184,7 @@ module.exports = function installRuntime(api, host) {
     }
     return text === after ? steps : [];
   }
-  function updateDocument(value, reason = "change") {
+  function updateDocument(value, reason = "change", announceOpen = true) {
     const uri = Uri.parse(value.uri),
       key = uri.toString();
     let doc = documents.get(key);
@@ -298,7 +298,7 @@ module.exports = function installRuntime(api, host) {
       doc._set(next);
       doc.version++;
       doc.eol = next.includes("\r\n") ? 2 : 1;
-      documentOpened.fire(doc);
+      if (announceOpen) documentOpened.fire(doc);
     } else {
       const replay = replayDocumentTransactions(old, next, value.incremental);
       const steps = replay.length
@@ -696,23 +696,11 @@ module.exports = function installRuntime(api, host) {
           range ? cells.slice(range.start, range.end) : [...cells],
         save: () => saveNotebook(notebook),
       };
-      notebookState.set(notebook, { session: ++serial, diskBytes });
-      for (const [index, cell] of (data?.cells ?? []).entries()) {
-        const document = updateDocument({
-          uri: uri
-            .with({
-              scheme: "vscode-notebook-cell",
-              query: key,
-              fragment: String(index),
-            })
-            .toString(),
-          text: cell.value,
-          languageId: cell.languageId,
-        });
-        document.save = notebook.save;
-        cells.push({ ...cell, index, notebook, document });
-      }
+      notebookState.set(notebook, { session: ++serial, diskBytes, cells });
+      for (const cell of data?.cells ?? [])
+        cells.push(makeNotebookCell(notebook, cell));
       notebookDocuments.set(key, notebook);
+      for (const { document } of cells) documentOpened.fire(document);
       event("workspace.onDidOpenNotebookDocument").fire(notebook);
       return notebook;
     })();
@@ -722,6 +710,142 @@ module.exports = function installRuntime(api, host) {
     } finally {
       openingNotebooks.delete(key);
     }
+  }
+  function makeNotebookCell(notebook, data) {
+    const document = updateDocument(
+      {
+        uri: notebook.uri
+          .with({
+            scheme: "vscode-notebook-cell",
+            query: notebook.uri.toString(),
+            fragment: String(++serial),
+          })
+          .toString(),
+        text: data.value,
+        languageId: data.languageId,
+      },
+      "change",
+      false,
+    );
+    document.save = notebook.save;
+    return {
+      ...data,
+      notebook,
+      document,
+      get index() {
+        return notebookState.get(notebook).cells.indexOf(this);
+      },
+    };
+  }
+  const notebookCellId = (cell) => cell.document.uri.fragment;
+  const findNotebookCell = (notebook, id) =>
+    notebookState
+      .get(notebook)
+      .cells.find((cell) => notebookCellId(cell) === id);
+  function closeNotebookCell(cell) {
+    const { document } = cell;
+    document.isClosed = true;
+    const execution = notebookExecutions.get(cell);
+    execution?.cancel();
+    execution?.execution.end(undefined);
+    documents.delete(document.uri.toString());
+    documentClosed.fire(document);
+  }
+  function publishNotebookStructure(
+    notebook,
+    contentChanges,
+    opened = [],
+    closed = [],
+  ) {
+    notebook.version++;
+    notebook.isDirty = true;
+    for (const cell of closed) closeNotebookCell(cell);
+    for (const { document } of opened) documentOpened.fire(document);
+    event("workspace.onDidChangeNotebookDocument").fire({
+      notebook,
+      contentChanges,
+      cellChanges: [],
+    });
+    emit("notebookStructure", {
+      ...notebookIdentity(notebook),
+      cells: notebook.getCells().map(notebookCellPreview),
+    });
+  }
+  function applyNotebookStructureEdits(entries) {
+    const plans = [];
+    for (const [uri, edits] of entries) {
+      const notebook = notebookDocuments.get(uri.toString());
+      if (
+        !notebook ||
+        notebook.isClosed ||
+        edits.some(
+          (edit) =>
+            !(edit instanceof api.NotebookEdit) ||
+            !(edit.range instanceof api.NotebookRange),
+        )
+      )
+        return false;
+      const ordered = edits
+        .map((edit, order) => ({ edit, order }))
+        .sort(
+          (a, b) =>
+            b.edit.range.start - a.edit.range.start ||
+            b.edit.range.end - a.edit.range.end ||
+            b.order - a.order,
+        );
+      let end = notebook.cellCount;
+      for (const {
+        edit: { range, newCells },
+      } of ordered) {
+        if (
+          !Number.isInteger(range.start) ||
+          !Number.isInteger(range.end) ||
+          range.start < 0 ||
+          range.end > end ||
+          range.end < range.start ||
+          !Array.isArray(newCells) ||
+          newCells.some(
+            (cell) =>
+              !cell ||
+              ![1, 2].includes(cell.kind) ||
+              typeof cell.value !== "string" ||
+              typeof cell.languageId !== "string",
+          )
+        )
+          return false;
+        end = range.start;
+      }
+      plans.push({ notebook, ordered });
+    }
+    const transactions = [];
+    for (const { notebook, ordered } of plans) {
+      const { cells } = notebookState.get(notebook);
+      const contentChanges = [];
+      for (const {
+        edit: { range, newCells },
+      } of ordered) {
+        if (range.isEmpty && !newCells.length) continue;
+        const addedCells = newCells.map((cell) =>
+          makeNotebookCell(notebook, cell),
+        );
+        const removedCells = cells.splice(
+          range.start,
+          range.end - range.start,
+          ...addedCells,
+        );
+        contentChanges.push({ range, addedCells, removedCells });
+      }
+      if (contentChanges.length)
+        transactions.push({ notebook, contentChanges });
+    }
+    for (const { notebook, contentChanges } of transactions)
+      publishNotebookStructure(
+        notebook,
+        contentChanges,
+        contentChanges.flatMap(({ addedCells }) => addedCells),
+        contentChanges.flatMap(({ removedCells }) => removedCells),
+      );
+    return true;
   }
   function canSaveNotebook(notebook) {
     return (
@@ -873,7 +997,7 @@ module.exports = function installRuntime(api, host) {
   }
   function notebookCellChanged(cell, change, persisted = true) {
     const notebook = cell.notebook;
-    if (!notebook || notebook.isClosed) return;
+    if (!notebook || notebook.isClosed || cell.document?.isClosed) return;
     notebook.version++;
     if (persisted) notebook.isDirty = true;
     event("workspace.onDidChangeNotebookDocument").fire({
@@ -883,10 +1007,11 @@ module.exports = function installRuntime(api, host) {
     });
   }
   function publishNotebookCell(cell) {
-    if (!cell.notebook || cell.notebook.isClosed) return;
+    if (!cell.notebook || cell.notebook.isClosed || cell.document?.isClosed)
+      return;
     emit("notebookState", {
       ...notebookIdentity(cell.notebook),
-      index: cell.index,
+      id: notebookCellId(cell),
       dirty: cell.notebook.isDirty,
       outputs: notebookOutputs(cell),
       running:
@@ -903,6 +1028,14 @@ module.exports = function installRuntime(api, host) {
       throw new Error("The notebook is no longer open.");
     return notebook;
   }
+  const notebookCellPreview = (cell) => ({
+    id: notebookCellId(cell),
+    kind: cell.kind,
+    languageId: cell.document.languageId,
+    text: cell.document.getText(),
+    outputs: notebookOutputs(cell),
+    running: notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell),
+  });
   const notebookPreview = (notebook) => ({
     ...notebookIdentity(notebook),
     notebookType: notebook.notebookType,
@@ -910,14 +1043,7 @@ module.exports = function installRuntime(api, host) {
     dirty: notebook.isDirty,
     canSave: canSaveNotebook(notebook),
     runnable: !!notebookControllerFor(notebook),
-    cells: notebook.getCells().map((cell) => ({
-      kind: cell.kind,
-      languageId: cell.document.languageId,
-      text: cell.document.getText(),
-      outputs: notebookOutputs(cell),
-      running:
-        notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell),
-    })),
+    cells: notebook.getCells().map(notebookCellPreview),
   });
   function notebookEditor(notebook, key, viewColumn = 1) {
     if (!notebookEditors.has(key))
@@ -968,15 +1094,7 @@ module.exports = function installRuntime(api, host) {
       if (resources.has(uri) || !notebook) continue;
       notebookDocuments.delete(uri);
       notebook.isClosed = true;
-      for (const cell of notebook.getCells()) {
-        const execution = notebookExecutions.get(cell);
-        execution?.cancel();
-        execution?.execution.end(undefined);
-        const { document } = cell;
-        documents.delete(document.uri.toString());
-        document.isClosed = true;
-        documentClosed.fire(document);
-      }
+      for (const cell of notebook.getCells()) closeNotebookCell(cell);
       event("workspace.onDidCloseNotebookDocument").fire(notebook);
     }
     reportedNotebookTabs = keys;
@@ -1248,13 +1366,26 @@ module.exports = function installRuntime(api, host) {
         throw new Error("The built-in file provider cannot be replaced");
       return register(fileProviders, scheme, { provider, options, ext: own() });
     },
-    applyEdit: (edit) =>
-      applyEdits({
-        documents: edit
-          .entries()
-          .map(([uri, edits]) => ({ uri: uri.toString(), edits })),
+    async applyEdit(edit) {
+      const entries = edit.entries();
+      if (
+        entries.some(([, edits]) =>
+          edits.some((entry) => entry instanceof api.NotebookEdit),
+        )
+      ) {
+        await Promise.resolve();
+        return (
+          !edit.fileOperations.length && applyNotebookStructureEdits(entries)
+        );
+      }
+      return applyEdits({
+        documents: entries.map(([uri, edits]) => ({
+          uri: uri.toString(),
+          edits,
+        })),
         files: edit.fileOperations,
-      }),
+      });
+    },
     saveAll: () => request("saveAll"),
     save: (uri) => request("saveDocument", { uri: uri?.toString() }),
     saveAs: (uri) => request("saveDocumentAs", { uri: uri?.toString() }),
@@ -3344,7 +3475,8 @@ module.exports = function installRuntime(api, host) {
             if (
               ended ||
               target?.notebook !== cell.notebook ||
-              target?.notebook?.isClosed
+              target?.notebook?.isClosed ||
+              target?.document?.isClosed
             )
               return;
             target.outputs = outputs;
@@ -3775,8 +3907,8 @@ module.exports = function installRuntime(api, host) {
       },
       notebookEdit({ uri, session, cells }) {
         const notebook = requireNotebook(uri, session);
-        const edits = cells.map(({ index, text }) => {
-          const cell = notebook.cellAt(index);
+        const edits = cells.map(({ id, text }) => {
+          const cell = findNotebookCell(notebook, id);
           if (!cell || typeof text !== "string")
             throw new Error("Invalid notebook cell edit.");
           return { cell, text };
@@ -3792,12 +3924,72 @@ module.exports = function installRuntime(api, host) {
         }
         return true;
       },
+      notebookStructure({ uri, session, edit }) {
+        const notebook = requireNotebook(uri, session);
+        const { cells } = notebookState.get(notebook);
+        if (edit.kind === "insert" && [1, 2].includes(edit.cellKind)) {
+          const anchor =
+            edit.after === undefined
+              ? undefined
+              : findNotebookCell(notebook, edit.after);
+          if (edit.after !== undefined && !anchor)
+            throw new Error("The insertion cell is no longer open.");
+          const index = anchor ? anchor.index + 1 : cells.length;
+          const language =
+            edit.cellKind === 1
+              ? "markdown"
+              : ((anchor?.kind === 2
+                  ? anchor
+                  : cells.find(({ kind }) => kind === 2)
+                )?.document.languageId ?? "plaintext");
+          const cell = makeNotebookCell(
+            notebook,
+            new api.NotebookCellData(edit.cellKind, "", language),
+          );
+          cells.splice(index, 0, cell);
+          publishNotebookStructure(
+            notebook,
+            [
+              {
+                range: new api.NotebookRange(index, index),
+                addedCells: [cell],
+                removedCells: [],
+              },
+            ],
+            [cell],
+          );
+          return notebookCellId(cell);
+        }
+        if (edit.kind === "move" && [-1, 1].includes(edit.direction)) {
+          const cell = findNotebookCell(notebook, edit.id);
+          if (!cell) throw new Error("The moved cell is no longer open.");
+          const from = cell.index;
+          const to = from + edit.direction;
+          if (to < 0 || to >= cells.length) return null;
+          cells.splice(from, 1);
+          cells.splice(to, 0, cell);
+          publishNotebookStructure(notebook, [
+            {
+              range: new api.NotebookRange(from, from + 1),
+              addedCells: [],
+              removedCells: [cell],
+            },
+            {
+              range: new api.NotebookRange(to, to),
+              addedCells: [cell],
+              removedCells: [],
+            },
+          ]);
+          return notebookCellId(cell);
+        }
+        throw new Error("Invalid notebook structure edit.");
+      },
       notebookSave({ uri, session }) {
         return saveNotebook(requireNotebook(uri, session));
       },
-      notebookRun({ uri, session, index }) {
+      notebookRun({ uri, session, id }) {
         const notebook = requireNotebook(uri, session);
-        const cell = notebook.cellAt(index);
+        const cell = findNotebookCell(notebook, id);
         if (cell?.kind !== api.NotebookCellKind.Code)
           throw new Error("Select a code cell to run.");
         if (notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell))
@@ -3819,7 +4011,7 @@ module.exports = function installRuntime(api, host) {
               ),
             );
           } catch (error) {
-            if (notebook.isClosed) return;
+            if (notebook.isClosed || cell.document.isClosed) return;
             const execution =
               notebookExecutions.get(cell)?.execution ??
               entry.controller.createNotebookCellExecution(cell);

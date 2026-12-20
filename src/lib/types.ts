@@ -37,12 +37,16 @@ export interface NotebookPreview {
   cells: NotebookCellPreview[];
 }
 export interface NotebookCellPreview {
+  id: string;
   kind: number;
   languageId: string;
   text: string;
   running?: boolean;
   outputs?: { mime: string; value: string }[];
 }
+export type NotebookStructureEdit =
+  | { kind: "insert"; after?: string; cellKind: 1 | 2 }
+  | { kind: "move"; id: string; direction: -1 | 1 };
 export interface Tab {
   path: string;
   extensionUri?: string;

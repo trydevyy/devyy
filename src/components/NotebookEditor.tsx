@@ -1,7 +1,11 @@
 import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
-import type { NotebookCellPreview, NotebookPreview } from "../lib/types";
+import type {
+  NotebookCellPreview,
+  NotebookPreview,
+  NotebookStructureEdit,
+} from "../lib/types";
 
 type Output = NonNullable<NotebookCellPreview["outputs"]>[number];
 
@@ -48,11 +52,39 @@ export default function NotebookEditor({
   notebook,
   onEdit,
   onRun,
+  onStructure,
 }: {
   notebook: NotebookPreview;
-  onEdit: (index: number, text: string) => void;
-  onRun: (index: number) => void;
+  onEdit: (id: string, text: string) => void;
+  onRun: (id: string) => void;
+  onStructure: (edit: NotebookStructureEdit) => Promise<string | null>;
 }) {
+  const [changing, setChanging] = useState(false);
+  const [focusCell, setFocusCell] = useState<string | null>(null);
+  const currentCell = useRef<string>(undefined);
+  const inputs = useRef(new Map<string, HTMLTextAreaElement>());
+  useLayoutEffect(() => {
+    if (!focusCell) return;
+    const input = inputs.current.get(focusCell);
+    if (!input) return;
+    input.focus();
+    setFocusCell(null);
+  }, [focusCell, notebook.cells]);
+  async function change(edit: NotebookStructureEdit) {
+    setChanging(true);
+    try {
+      const id = await onStructure(edit);
+      if (id) setFocusCell(id);
+    } finally {
+      setChanging(false);
+    }
+  }
+  function add(cellKind: 1 | 2) {
+    const after = notebook.cells.find(
+      ({ id }) => id === currentCell.current,
+    )?.id;
+    void change({ kind: "insert", cellKind, after });
+  }
   return (
     <section className="notebook-editor" aria-label="Notebook editor">
       {notebook.offline && (
@@ -61,28 +93,75 @@ export default function NotebookEditor({
           notebook.
         </p>
       )}
+      {!notebook.offline && (
+        <div
+          className="notebook-actions"
+          role="group"
+          aria-label="Insert cells"
+        >
+          <button type="button" disabled={changing} onClick={() => add(2)}>
+            Add code cell
+          </button>
+          <button type="button" disabled={changing} onClick={() => add(1)}>
+            Add Markdown cell
+          </button>
+        </div>
+      )}
       {notebook.cells.length === 0 && <p>No cells</p>}
       {notebook.cells.map(
-        ({ kind, languageId, text, outputs, running }, index) => (
-          <section key={index} aria-label={`Cell ${index + 1}`}>
+        ({ id, kind, languageId, text, outputs, running }, index) => (
+          <section key={id} aria-label={`Cell ${index + 1}`}>
             <header>
               <span>{kind === 1 ? "Markdown" : languageId}</span>
-              {kind === 2 && notebook.runnable && (
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => onRun(index)}
-                >
-                  {running ? "Running…" : "Run cell"}
-                </button>
-              )}
+              <div className="notebook-actions">
+                {!notebook.offline && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={`Move cell ${index + 1} up`}
+                      disabled={changing || index === 0}
+                      onClick={() =>
+                        void change({ kind: "move", id, direction: -1 })
+                      }
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move cell ${index + 1} down`}
+                      disabled={changing || index === notebook.cells.length - 1}
+                      onClick={() =>
+                        void change({ kind: "move", id, direction: 1 })
+                      }
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
+                {kind === 2 && notebook.runnable && (
+                  <button
+                    type="button"
+                    disabled={running}
+                    onClick={() => onRun(id)}
+                  >
+                    {running ? "Running…" : "Run cell"}
+                  </button>
+                )}
+              </div>
             </header>
             <textarea
               aria-label={`Cell ${index + 1} source`}
               spellCheck={false}
               rows={Math.min(14, Math.max(2, text.split("\n").length))}
               value={text}
-              onChange={(event) => onEdit(index, event.currentTarget.value)}
+              ref={(input) => {
+                if (input) inputs.current.set(id, input);
+                else inputs.current.delete(id);
+              }}
+              onFocus={() => {
+                currentCell.current = id;
+              }}
+              onChange={(event) => onEdit(id, event.currentTarget.value)}
             />
             {outputs && outputs.length > 0 && (
               <div
@@ -100,3 +179,4 @@ export default function NotebookEditor({
     </section>
   );
 }
+import { useLayoutEffect, useRef, useState } from "react";

@@ -24,6 +24,14 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
     const handlers = new Map<string, number>();
     const completed: number[] = [];
     const requests: { method: string; params: Record<string, unknown> }[] = [];
+    const cells = [
+      {
+        id: "initial-cell",
+        kind: 2,
+        languageId: "python",
+        text: "print('notebook')",
+      },
+    ];
     const emit = (event: string, payload: unknown) =>
       callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const hostEvent = (event: string, payload: unknown) =>
@@ -178,11 +186,11 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               return true;
             }
             if (method === "notebookRun") {
-              const { uri, session, index } = params;
+              const { uri, session, id } = params;
               hostEvent("notebookState", {
                 uri,
                 session,
-                index,
+                id,
                 dirty: true,
                 running: false,
                 outputs: [
@@ -201,6 +209,32 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
                 ],
               });
               return true;
+            }
+            if (method === "notebookStructure") {
+              const { uri, session } = params;
+              const edit = params.edit as
+                | { kind: "insert"; after?: string; cellKind: number }
+                | { kind: "move"; id: string; direction: number };
+              let id: string;
+              if (edit.kind === "insert") {
+                id = "inserted-" + cells.length;
+                const index = edit.after
+                  ? cells.findIndex((cell) => cell.id === edit.after) + 1
+                  : cells.length;
+                cells.splice(index, 0, {
+                  id,
+                  kind: edit.cellKind,
+                  languageId: edit.cellKind === 1 ? "markdown" : "python",
+                  text: "",
+                });
+              } else {
+                id = edit.id;
+                const index = cells.findIndex((cell) => cell.id === id);
+                const [cell] = cells.splice(index, 1);
+                cells.splice(index + edit.direction, 0, cell);
+              }
+              hostEvent("notebookStructure", { uri, session, cells });
+              return id;
             }
             if (method === "notebookSave") {
               hostEvent("notebookState", { ...params, dirty: false });
@@ -565,7 +599,14 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
     session: 11,
     canSave: true,
     runnable: true,
-    cells: [{ kind: 2, languageId: "python", text: "print('notebook')" }],
+    cells: [
+      {
+        id: "initial-cell",
+        kind: 2,
+        languageId: "python",
+        text: "print('notebook')",
+      },
+    ],
   };
   await workbenchRequest("showNotebook", { notebook });
   const notebookEditor = page.getByRole("region", { name: "Notebook editor" });
@@ -616,18 +657,47 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
       params: {
         uri: notebook.uri,
         session: notebook.session,
-        cells: [{ index: 0, text: "print('edited')" }],
+        cells: [{ id: "initial-cell", text: "print('edited')" }],
       },
     },
     {
       method: "notebookRun",
-      params: { uri: notebook.uri, session: notebook.session, index: 0 },
+      params: {
+        uri: notebook.uri,
+        session: notebook.session,
+        id: "initial-cell",
+      },
     },
     {
       method: "notebookSave",
       params: { uri: notebook.uri, session: notebook.session },
     },
   ]);
+  await expect.poll(latestEditorState).toMatchObject({
+    notebookTabs: [{ key: notebookKey, isDirty: false }],
+  });
+  await notebookEditor
+    .getByRole("button", { name: "Add Markdown cell" })
+    .click();
+  const second = notebookEditor.getByRole("textbox", { name: "Cell 2 source" });
+  await expect(second).toBeFocused();
+  await second.fill("# Inserted above");
+  await notebookEditor.getByRole("button", { name: "Move cell 2 up" }).click();
+  await expect(source).toBeFocused();
+  await expect(source).toHaveValue("# Inserted above");
+  await expect(second).toHaveValue("print('edited')");
+  await expect(
+    notebookEditor
+      .getByRole("region", { name: "Cell 2" })
+      .getByRole("cell", { name: "Rendered cell" }),
+  ).toBeVisible();
+  await notebookEditor.getByRole("button", { name: "Add code cell" }).click();
+  await expect(second).toBeFocused();
+  await expect(second).toHaveValue("");
+  await expect(
+    notebookEditor.getByRole("textbox", { name: "Cell 3 source" }),
+  ).toHaveValue("print('edited')");
+  await second.press(`${mod}+s`);
   await expect.poll(latestEditorState).toMatchObject({
     notebookTabs: [{ key: notebookKey, isDirty: false }],
   });

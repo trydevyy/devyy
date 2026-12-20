@@ -213,8 +213,8 @@ While Devyy exposes `TextEditor`, `TextDocument`, and `TextEditorEdit` across th
   - _Impact_: "Go to Symbol", "Go to Line", test runner jump-to-failure, and search result navigation.
 
 - **Editor Tab Inputs (`window.tabGroups`)**:
-  - _Devyy Integration_: Editor tabs expose text, extension webview, custom-editor, diff, and notebook inputs. Notebook cell source is editable, file-backed notebooks save through their serializers, and controllers can run cells and stream built-in output formats. Tab-group close requests use the same path as closing through the workbench.
-  - _Devyy Gaps_: Add cell insertion and reordering, Save As for untitled notebooks, kernel selection and interrupt controls, contributed output renderers, and notebook editor selection and scrolling. Complete panel column placement and expand custom-editor document lifecycle coverage.
+  - _Devyy Integration_: Editor tabs expose text, extension webview, custom-editor, diff, and notebook inputs. Users can insert, edit, and move cells, and extensions can apply notebook-only structural workspace edits. File-backed notebooks save through their serializers, and controllers can run cells and stream built-in output formats. Tab-group close requests use the same path as closing through the workbench.
+  - _Devyy Gaps_: Add structural undo, mixed notebook and text workspace edits, Save As for untitled notebooks, kernel selection and interrupt controls, contributed output renderers, and notebook editor selection and scrolling. Complete panel column placement and expand custom-editor document lifecycle coverage.
 
 ### 2. Language Features & LSP Workbench UI
 

@@ -218,6 +218,7 @@ import {
   type Tab,
   type NotebookPreview,
   type NotebookCellPreview,
+  type NotebookStructureEdit,
   type Workspace,
 } from "./lib/types";
 import {
@@ -313,7 +314,7 @@ function tabIsDirty(tab: Tab) {
 }
 
 type NotebookEdits = {
-  pending: Map<number, string>;
+  pending: Map<string, string>;
   sending?: Promise<void>;
 };
 
@@ -816,6 +817,9 @@ export default function App() {
     activeRef = useRef(active),
     saveQueue = useRef(new Map<string, Promise<boolean>>());
   const notebookEdits = useRef(new Map<string, NotebookEdits>());
+  const notebookStructureEdits = useRef(
+    new Map<string, Promise<string | null>>(),
+  );
   tabsRef.current = tabs;
   wsRef.current = workspace;
   activeRef.current = active;
@@ -2095,11 +2099,14 @@ export default function App() {
         );
         if (target) void closeTab(target.path, false);
       }
-      if (message.event === "notebookState") {
-        const { uri, session, index, dirty, runnable, outputs, running } =
+      if (
+        message.event === "notebookState" ||
+        message.event === "notebookStructure"
+      ) {
+        const { uri, session, id, cells, dirty, runnable, outputs, running } =
           payload as Partial<
             NotebookPreview & Pick<NotebookCellPreview, "outputs" | "running">
-          > & { index?: number };
+          > & { id?: string };
         const tab = tabsRef.current.find(
           (item) =>
             item.notebook?.uri === uri &&
@@ -2109,25 +2116,36 @@ export default function App() {
         if (tab?.notebook) {
           const lane = notebookEdits.current.get(tab.path);
           const canMarkClean = !lane?.sending && !lane?.pending.size;
+          const previousCells = tab.notebook.cells;
+          const existingCells =
+            cells && new Map(previousCells.map((cell) => [cell.id, cell]));
+          if (cells && lane?.pending.size) {
+            const retained = new Set(cells.map((cell) => cell.id));
+            for (const id of lane.pending.keys())
+              if (!retained.has(id)) lane.pending.delete(id);
+          }
           updateNotebookTab(tab.path, {
             ...tab.notebook,
-            dirty:
-              dirty === false && !canMarkClean
+            dirty: cells
+              ? true
+              : dirty === false && !canMarkClean
                 ? tab.notebook.dirty
                 : (dirty ?? tab.notebook.dirty),
             runnable: runnable ?? tab.notebook.runnable,
             cells:
-              typeof index === "number"
-                ? tab.notebook.cells.map((cell, cellIndex) =>
-                    cellIndex === index
-                      ? {
-                          ...cell,
-                          outputs: outputs ?? cell.outputs,
-                          running: running ?? cell.running,
-                        }
-                      : cell,
-                  )
-                : tab.notebook.cells,
+              cells && existingCells
+                ? cells.map((cell) => existingCells.get(cell.id) ?? cell)
+                : id !== undefined
+                  ? previousCells.map((cell) =>
+                      cell.id === id
+                        ? {
+                            ...cell,
+                            outputs: outputs ?? cell.outputs,
+                            running: running ?? cell.running,
+                          }
+                        : cell,
+                    )
+                  : tab.notebook.cells,
           });
         }
       }
@@ -2140,6 +2158,7 @@ export default function App() {
     };
     const reset = () => {
       notebookEdits.current.clear();
+      notebookStructureEdits.current.clear();
       const activePath = activeRef.current;
       let nextPath = activePath;
       const remaining = tabsRef.current.flatMap((tab) => {
@@ -3151,6 +3170,8 @@ export default function App() {
     const previous = saveQueue.current.get(path);
     const operation = (async () => {
       if (previous) await previous;
+      const structure = notebookStructureEdits.current.get(path);
+      if (structure) await structure;
       let target = tabsRef.current.find((t) => t.path === path);
       if (target?.notebook) {
         if (!target.notebook.dirty) return true;
@@ -3272,11 +3293,20 @@ export default function App() {
           await hostRequest("notebookEdit", {
             uri,
             session,
-            cells: [...pending].map(([index, text]) => ({ index, text })),
+            cells: [...pending].map(([id, text]) => ({ id, text })),
           });
         } catch (error) {
-          for (const [index, text] of pending)
-            if (!lane.pending.has(index)) lane.pending.set(index, text);
+          const current = tabsRef.current.find(
+            (item) => item.path === tab.path,
+          )?.notebook;
+          if (!current || current.session !== session) return;
+          const retained = new Set(current.cells.map((cell) => cell.id));
+          let deletedCell = false;
+          for (const [id, text] of pending) {
+            if (!retained.has(id)) deletedCell = true;
+            else if (!lane.pending.has(id)) lane.pending.set(id, text);
+          }
+          if (deletedCell) continue;
           throw error;
         }
       }
@@ -3287,29 +3317,73 @@ export default function App() {
     });
     return lane.sending;
   }
-  function editNotebookCell(path: string, index: number, text: string) {
+  function editNotebookCell(path: string, id: string, text: string) {
     const tab = tabsRef.current.find((item) => item.path === path);
-    if (!tab?.notebook || tab.notebook.cells[index]?.text === text) return;
+    const target = tab?.notebook?.cells.find((cell) => cell.id === id);
+    if (!tab?.notebook || !target || target.text === text) return;
     updateNotebookTab(path, {
       ...tab.notebook,
       dirty: true,
-      cells: tab.notebook.cells.map((cell, i) =>
-        i === index ? { ...cell, text } : cell,
+      cells: tab.notebook.cells.map((cell) =>
+        cell.id === id ? { ...cell, text } : cell,
       ),
     });
     if (tab.notebook.offline) return;
     let lane = notebookEdits.current.get(path);
     if (!lane) notebookEdits.current.set(path, (lane = { pending: new Map() }));
-    lane.pending.set(index, text);
+    lane.pending.set(id, text);
     if (!lane.sending) void flushNotebookEdits(tab).catch(notify);
   }
-  async function runNotebookCell(path: string, index: number) {
+  function changeNotebookStructure(
+    path: string,
+    edit: NotebookStructureEdit,
+  ): Promise<string | null> {
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (
+      !tab?.notebook ||
+      tab.notebook.offline ||
+      notebookStructureEdits.current.has(path)
+    )
+      return Promise.resolve(null);
+    const { uri, session } = tab.notebook;
+    const operation = (async () => {
+      try {
+        await flushNotebookEdits(tab);
+        const id = await hostRequest<string | null>("notebookStructure", {
+          uri,
+          session,
+          edit,
+        });
+        const current = tabsRef.current.find(
+          (item) => item.path === path,
+        )?.notebook;
+        if (
+          id &&
+          current &&
+          current.session === session &&
+          !current.offline &&
+          !current.dirty
+        )
+          updateNotebookTab(path, { ...current, dirty: true });
+        return id;
+      } catch (error) {
+        notify(error);
+        return null;
+      }
+    })().finally(() => {
+      if (notebookStructureEdits.current.get(path) === operation)
+        notebookStructureEdits.current.delete(path);
+    });
+    notebookStructureEdits.current.set(path, operation);
+    return operation;
+  }
+  async function runNotebookCell(path: string, id: string) {
     const tab = tabsRef.current.find((item) => item.path === path);
     if (!tab?.notebook) return;
     try {
       await flushNotebookEdits(tab);
       const { uri, session } = tab.notebook;
-      await hostRequest("notebookRun", { uri, session, index });
+      await hostRequest("notebookRun", { uri, session, id });
     } catch (error) {
       notify(error);
     }
@@ -3321,6 +3395,8 @@ export default function App() {
     return true;
   }
   async function closeTab(path: string, disposeWebview = true) {
+    const structure = notebookStructureEdits.current.get(path);
+    if (structure) await structure;
     const target = tabsRef.current.find((t) => t.path === path);
     if (
       target &&
@@ -5643,8 +5719,9 @@ export default function App() {
           <Suspense fallback={<Skeleton label="Opening notebook" />}>
             <NotebookEditor
               notebook={t.notebook}
-              onEdit={(index, text) => editNotebookCell(t.path, index, text)}
-              onRun={(index) => void runNotebookCell(t.path, index)}
+              onEdit={(id, text) => editNotebookCell(t.path, id, text)}
+              onRun={(id) => void runNotebookCell(t.path, id)}
+              onStructure={(edit) => changeNotebookStructure(t.path, edit)}
             />
           </Suspense>
         ) : t.webviewId ? (

@@ -1247,6 +1247,16 @@ a {
   border-radius: 8px;
 }
 
+.notebook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notebook-editor > .notebook-actions {
+  margin-bottom: 12px;
+}
+
 .notebook-editor header,
 .notebook-outputs {
   padding: 8px 12px;
