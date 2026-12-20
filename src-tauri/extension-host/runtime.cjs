@@ -1006,7 +1006,7 @@ module.exports = function installRuntime(api, host) {
     if (eol) text = text.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
     return { cell, textBefore, text, changes };
   }
-  async function applyMixedNotebookEdit(entries) {
+  async function applyMixedNotebookEdit(entries, files) {
     const structures = [];
     const sources = [];
     const textDocuments = [];
@@ -1035,6 +1035,37 @@ module.exports = function installRuntime(api, host) {
       textDocuments.some(({ uri }) => notebooks.has(notebookDocuments.get(uri)))
     )
       return false;
+    const protectedResources = [
+      ...[...notebookDocuments.values()].map(({ uri }) => uri),
+      ...textDocuments.map(({ uri }) => Uri.parse(uri)),
+    ];
+    for (const op of files) {
+      const targets = op.kind === "rename" ? [op.oldUri, op.newUri] : [op.uri];
+      if (
+        targets.some((target) => {
+          const resource = Uri.revive(target);
+          return protectedResources.some((uri) => {
+            if (
+              uri.scheme !== resource.scheme ||
+              uri.authority !== resource.authority
+            )
+              return false;
+            const paths =
+              uri.scheme === "file" && process.platform === "win32"
+                ? path.win32
+                : path.posix;
+            const relative = paths.relative(resource.path, uri.path);
+            return (
+              relative === "" ||
+              (!paths.isAbsolute(relative) &&
+                relative !== ".." &&
+                !relative.startsWith(".." + paths.sep))
+            );
+          });
+        })
+      )
+        return false;
+    }
     const states = [...notebooks].map((notebook) =>
       notebookState.get(notebook),
     );
@@ -1066,7 +1097,7 @@ module.exports = function installRuntime(api, host) {
           : prepareNotebookSource(cell, text),
       );
       if (prepared.some((source) => !source)) return false;
-      if (textDocuments.length || prepared.length) {
+      if (textDocuments.length || prepared.length || files.length) {
         const notebookTargets = new Set([
           ...plans
             .filter(({ ordered }) =>
@@ -1100,6 +1131,7 @@ module.exports = function installRuntime(api, host) {
           })),
           notebookEdits,
           notebookTargets: [...notebookTargets].map(notebookIdentity),
+          ...(files.length ? { files } : {}),
         }).catch(() => false);
         if (!accepted) return false;
       }
@@ -1661,7 +1693,7 @@ module.exports = function installRuntime(api, host) {
         )
       ) {
         await Promise.resolve();
-        return !edit.fileOperations.length && applyMixedNotebookEdit(entries);
+        return applyMixedNotebookEdit(entries, edit.fileOperations);
       }
       return applyEdits({
         documents: entries.map(([uri, edits]) => ({
@@ -4004,12 +4036,31 @@ module.exports = function installRuntime(api, host) {
             event("workspace.onDidCreateFiles").fire({ files: [u] });
           } else if (op.kind === "delete") {
             const u = revive(op.uri);
-            await api.workspace.fs.delete(u, op.options);
+            try {
+              await api.workspace.fs.delete(u, op.options);
+            } catch (error) {
+              if (
+                op.options?.ignoreIfNotExists &&
+                error.code === "FileNotFound"
+              )
+                continue;
+              throw error;
+            }
             event("workspace.onDidDeleteFiles").fire({ files: [u] });
           } else if (op.kind === "rename") {
             const oldUri = revive(op.oldUri),
               newUri = revive(op.newUri);
-            await api.workspace.fs.rename(oldUri, newUri, op.options);
+            try {
+              await api.workspace.fs.rename(oldUri, newUri, op.options);
+            } catch (error) {
+              if (
+                !op.options?.overwrite &&
+                op.options?.ignoreIfExists &&
+                error.code === "FileExists"
+              )
+                continue;
+              throw error;
+            }
             event("workspace.onDidRenameFiles").fire({
               files: [{ oldUri, newUri }],
             });

@@ -2797,52 +2797,63 @@ export default function App() {
           text?: string;
         }[];
         const notebookChanges = new Map<string, NotebookPreview>();
-        for (const { uri, session, wasOpen } of notebookTargets) {
-          const tab = findNotebookTab(uri);
-          if (!tab?.notebook) {
-            if (wasOpen) return false;
-            continue;
+        const validate = () => {
+          notebookChanges.clear();
+          for (const { uri, session, wasOpen } of notebookTargets) {
+            const tab = findNotebookTab(uri);
+            if (!tab?.notebook) {
+              if (wasOpen) return false;
+              continue;
+            }
+            if (tab.notebook.session !== session) return false;
+            notebookChanges.set(tab.path, { ...tab.notebook, dirty: true });
           }
-          if (tab.notebook.session !== session) return false;
-          notebookChanges.set(tab.path, { ...tab.notebook, dirty: true });
-        }
-        for (const change of notebookEdits) {
-          const tab = findNotebookTab(change.uri);
-          if (!tab?.notebook) continue;
+          for (const change of notebookEdits) {
+            const tab = findNotebookTab(change.uri);
+            if (!tab?.notebook) continue;
+            if (
+              tab.notebook.session !== change.session ||
+              tab.notebook.cells.find(({ id }) => id === change.id)?.text !==
+                change.textBefore
+            )
+              return false;
+            const text = change.text;
+            if (text === undefined || text === change.textBefore) continue;
+            const notebook = notebookChanges.get(tab.path) ?? tab.notebook;
+            notebookChanges.set(tab.path, {
+              ...notebook,
+              dirty: true,
+              cells: notebook.cells.map((cell) =>
+                cell.id === change.id ? { ...cell, text } : cell,
+              ),
+            });
+          }
+          return !(
+            root !== wsRef.current.root ||
+            new Set(prepared.map(({ tab }) => tab.path)).size !==
+              prepared.length ||
+            prepared.some(({ tab }) => {
+              const current = tabsRef.current.find(
+                (item) => item.path === tab.path,
+              );
+              return (
+                !current ||
+                current.readOnly ||
+                current.content !== tab.content ||
+                current.extensionUri !== tab.extensionUri
+              );
+            })
+          );
+        };
+        if (!validate()) return false;
+        const notebookFileOperations = p.notebookEdits !== undefined && p.files;
+        if (notebookFileOperations) {
           if (
-            tab.notebook.session !== change.session ||
-            tab.notebook.cells.find(({ id }) => id === change.id)?.text !==
-              change.textBefore
+            !(await hostRequest("fileOperations", { files: p.files })) ||
+            !validate()
           )
             return false;
-          const text = change.text;
-          if (text === undefined || text === change.textBefore) continue;
-          const notebook = notebookChanges.get(tab.path) ?? tab.notebook;
-          notebookChanges.set(tab.path, {
-            ...notebook,
-            dirty: true,
-            cells: notebook.cells.map((cell) =>
-              cell.id === change.id ? { ...cell, text } : cell,
-            ),
-          });
         }
-        if (
-          root !== wsRef.current.root ||
-          new Set(prepared.map(({ tab }) => tab.path)).size !==
-            prepared.length ||
-          prepared.some(({ tab }) => {
-            const current = tabsRef.current.find(
-              (item) => item.path === tab.path,
-            );
-            return (
-              !current ||
-              current.readOnly ||
-              current.content !== tab.content ||
-              current.extensionUri !== tab.extensionUri
-            );
-          })
-        )
-          return false;
         for (const { tab, text } of prepared) {
           const view = views.current.get(tab.path);
           if (view)
@@ -2857,7 +2868,8 @@ export default function App() {
         });
         for (const [path, notebook] of notebookChanges)
           updateNotebookTab(path, notebook);
-        if (p.files) await hostRequest("fileOperations", { files: p.files });
+        if (p.files && !notebookFileOperations)
+          await hostRequest("fileOperations", { files: p.files });
         publishExtensionState.current();
         return true;
       }

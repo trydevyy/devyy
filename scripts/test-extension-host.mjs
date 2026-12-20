@@ -3471,6 +3471,28 @@ test("notebook and diff tabs expose their resources and close targets", async (t
       });
       v.commands.registerCommand('tabs.cellSources', () =>
         initialCell.notebook.getCells().map(cell => cell.document.getText()));
+      v.commands.registerCommand('tabs.withFiles', async mode => {
+        const doc = initialCell.notebook;
+        const folder = v.workspace.workspaceFolders[0].uri;
+        const created = v.Uri.joinPath(folder, 'notebook-companion.tmp');
+        const renamed = v.Uri.joinPath(folder, 'notebook-companion.txt');
+        const edit = new v.WorkspaceEdit();
+        edit.set(doc.uri, [v.NotebookEdit.insertCells(0, [
+          new v.NotebookCellData(v.NotebookCellKind.Markup, 'companion', 'markdown'),
+        ])]);
+        if (mode === "protected") edit.deleteFile(doc.uri);
+        else if (mode === "fail") {
+          edit.createFile(v.Uri.joinPath(folder, 'before-failure.txt'));
+          edit.deleteFile(v.Uri.joinPath(folder, 'missing.txt'));
+          edit.createFile(v.Uri.joinPath(folder, 'after-failure.txt'));
+        }
+        else {
+          edit.createFile(created);
+          edit.renameFile(created, renamed);
+          edit.deleteFile(v.Uri.joinPath(folder, 'obsolete.txt'));
+        }
+        return v.workspace.applyEdit(edit);
+      });
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
         const input = tab?.input;
@@ -3788,6 +3810,61 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     "cell: unsaved draft",
   );
   await history("undo");
+
+  assert.equal(await command("tabs.withFiles", ["protected"]), false);
+  const obsolete = path.join(f.root, "obsolete.txt");
+  await writeFile(obsolete, "remove me");
+  const withFiles = command("tabs.withFiles");
+  const fileRequest = await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "workbenchRequest" &&
+      payload.method === "applyEdit" &&
+      payload.params.files?.length === 3,
+  );
+  assert.deepEqual(
+    fileRequest.params.files.map(({ kind }) => kind),
+    ["create", "rename", "delete"],
+  );
+  assert.equal(
+    await f.request("fileOperations", { files: fileRequest.params.files }),
+    true,
+  );
+  await reply(fileRequest, true);
+  assert.equal(await withFiles, true);
+  assert.equal(
+    await readFile(path.join(f.root, "notebook-companion.txt"), "utf8"),
+    "",
+  );
+  await assert.rejects(readFile(obsolete), { code: "ENOENT" });
+  assert.equal(cellsInWorkbench()[0].text, "companion");
+  await history("undo");
+  const beforeFailure = cellsInWorkbench().map(({ id }) => id);
+  const failed = command("tabs.withFiles", ["fail"]);
+  const failedRequest = await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "workbenchRequest" &&
+      payload.method === "applyEdit" &&
+      payload.id !== fileRequest.id &&
+      payload.params.files?.length === 3,
+  );
+  await assert.rejects(
+    f.request("fileOperations", { files: failedRequest.params.files }),
+  );
+  await reply(failedRequest, false);
+  assert.equal(await failed, false);
+  assert.equal(
+    await readFile(path.join(f.root, "before-failure.txt"), "utf8"),
+    "",
+  );
+  await assert.rejects(readFile(path.join(f.root, "after-failure.txt")), {
+    code: "ENOENT",
+  });
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    beforeFailure,
+  );
 
   await f.request("notebookSave", identity);
   await report({ notebookTabs: [tab], activeTabKey: tab.key });

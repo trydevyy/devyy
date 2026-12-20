@@ -274,6 +274,10 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               hostEvent("notebookState", { ...params, dirty: false });
               return true;
             }
+            if (method === "fileOperations") {
+              const files = params.files as { uri?: string }[];
+              return !files.some(({ uri }) => uri === "file:///missing.txt");
+            }
           }
           return null;
         },
@@ -818,8 +822,29 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect.poll(editResponse).toBe(false);
   await expect(mixedText).toHaveText("original");
   mixed.notebookEdits[0].textBefore = "print('edited')";
-  await workbenchRequest("applyEdit", mixed);
+  const fileCalls = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            runtimeRequests: { method: string }[];
+          }
+        ).runtimeRequests.filter(({ method }) => method === "fileOperations")
+          .length,
+    );
+  await expect.poll(fileCalls).toBe(0);
+  await workbenchRequest("applyEdit", {
+    ...mixed,
+    files: [{ kind: "delete", uri: "file:///missing.txt" }],
+  });
+  await expect.poll(fileCalls).toBe(1);
+  await expect(mixedText).toHaveText("original");
+  await workbenchRequest("applyEdit", {
+    ...mixed,
+    files: [{ kind: "create", uri: "file:///companion.txt" }],
+  });
   await expect.poll(editResponse).toBe(true);
+  await expect.poll(fileCalls).toBe(2);
   await expect(mixedText).toHaveText("updated");
   await page.getByRole("tab", { name: "sample.cells" }).click();
   await expect(
