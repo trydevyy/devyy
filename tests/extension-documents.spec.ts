@@ -360,9 +360,9 @@ test("extension reveals scroll their split pane without changing selection or fo
   await expect
     .poll(async () => {
       const row = await measure(180);
-      return row.top / row.height;
+      return Math.abs((row.top + row.bottom) / 2 / row.height - 0.5);
     })
-    .toBeGreaterThan(0.35);
+    .toBeLessThan(0.15);
   const centered = await scrollTop();
   await reveal(183, 2);
   await expect.poll(scrollTop).toBe(centered);
