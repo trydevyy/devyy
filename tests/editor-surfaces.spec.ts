@@ -931,7 +931,7 @@ test("language-server snippets apply their imports and select the editable argum
                 start: { line: 0, character: 12 },
                 end: { line: 0, character: 14 },
               },
-              newText: "helper(${1:value})",
+              newText: "helper(${1:value}, ${1/(.*)/${1:/upcase}/})$0",
             },
             additionalTextEdits: [
               {
@@ -957,9 +957,18 @@ test("language-server snippets apply their imports and select the editable argum
   await page.waitForTimeout(100);
   await helper.click();
   await expect(code).toContainText("use helper;");
-  await expect(code).toContainText("helper(value)");
+  await expect(code).toContainText("helper(value, VALUE)");
+  await page.keyboard.press(`${mod}+z`);
+  await expect(code).not.toContainText("use helper;");
+  await expect(code).toContainText("fn main() { he");
+  await code.press("Control+Space");
+  await expect(helper).toBeVisible();
+  await page.waitForTimeout(100);
+  await helper.click();
+  await expect(code).toContainText("helper(value, VALUE)");
   await page.keyboard.insertText("42");
-  await expect(code).toContainText("helper(42)");
+  await page.keyboard.press("Tab");
+  await expect(code).toContainText("helper(42, 42)");
 });
 
 test("documentation cards and diagnostic highlights share the editor surface style", async ({

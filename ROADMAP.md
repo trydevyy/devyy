@@ -203,8 +203,8 @@ While Devyy exposes `TextEditor`, `TextDocument`, and `TextEditorEdit` across th
 
 - **Snippet Controller & Tabstop Traversal (`TextEditor.insertSnippet`)**:
   - _Extension Host_: Sends the original template, all insertion ranges, and whitespace and undo options.
-  - _Devyy Integration_: CodeMirror tracks tab stops, nested placeholders, linked selections, choices, and transforms for direct extension insertion.
-  - _Devyy Gaps_: Use the same engine for contributed and LSP completion snippets, and verify newer transform formats and native clipboard variables across platforms.
+  - _Devyy Integration_: CodeMirror tracks tab stops, nested placeholders, linked selections, choices, and transforms for direct insertion and for completion snippets from extension manifests, extension providers, and language servers. Completion imports share the snippet's undo transaction.
+  - _Devyy Gaps_: Verify newer transform formats and native clipboard variables across platforms.
   - _Impact_: Modern snippet packs, Emmet abbreviations, and language snippet expansions.
 
 - **Editor Viewport & Scroll Control (`TextEditor.revealRange`)**:

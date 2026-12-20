@@ -173,7 +173,7 @@ async function nativeFixture(page: import("@playwright/test").Page) {
       "snippets/fixture.json": JSON.stringify({
         Greeting: {
           prefix: "hello",
-          body: "hello ${1:name}",
+          body: "hello ${1:name} from ${TM_FILENAME}",
           description: "Fixture greeting",
         },
       }),
@@ -437,7 +437,7 @@ test("Open VSX install activates grammar, snippets and theme and can disable the
     .locator(".cm-tooltip-autocomplete:not(.cm-tooltip-autocomplete-disabled)")
     .getByRole("option", { name: /hello.*Fixture greeting/ })
     .click();
-  await expect(editor).toContainText("hello name");
+  await expect(editor).toContainText("hello name from sample.devtest");
   await page.keyboard.press(`${mod}+,`);
   await settings.getByRole("tab", { name: "Themes", exact: true }).click();
   await chooseOption(

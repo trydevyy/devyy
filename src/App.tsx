@@ -5363,6 +5363,9 @@ export default function App() {
             <div className="editor-source" hidden={preview}>
               <Editor
                 path={t.path}
+                workspaceRoot={
+                  workspace.root === "demo" ? undefined : workspace.root
+                }
                 value={t.content}
                 readOnly={t.readOnly || workspaceScan}
                 languageId={t.languageId}

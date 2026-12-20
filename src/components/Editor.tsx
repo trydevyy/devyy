@@ -52,7 +52,6 @@ import {
   type CompletionContext,
   type Completion,
   type CompletionResult,
-  snippetCompletion,
 } from "@codemirror/autocomplete";
 import { aiCompletion } from "../lib/aiCompletion";
 import { extensionSnippets } from "../lib/extensions";
@@ -69,7 +68,10 @@ import { tags } from "@lezer/highlight";
 import { extensionLanguageFeature } from "../lib/extensionHost";
 import { languageRequest } from "../lib/native";
 import { devyySearch } from "../lib/findPanel";
-import { liveSnippetEditing } from "../lib/editorSnippets";
+import {
+  applySnippetCompletion,
+  liveSnippetEditing,
+} from "../lib/editorSnippets";
 import { closeSearchPanel } from "@codemirror/search";
 import { type LspDiagnostic, type Position, type Settings } from "../lib/types";
 import {
@@ -394,9 +396,10 @@ const localComplete = completeFromList(
 );
 async function languageComplete(
   ctx: CompletionContext,
-  path: string,
+  context: Pick<EditorProps, "path" | "workspaceRoot">,
   source: "server" | "extension" = "server",
 ): Promise<CompletionResult | null> {
+  const { path } = context;
   const view = ctx.view;
   if (!view) return null;
   const word = ctx.matchBefore(/[\w!$]+/);
@@ -499,10 +502,6 @@ async function languageComplete(
                 ? "variable"
                 : "text",
         };
-        const snippet =
-          item.insertTextFormat === 2
-            ? snippetCompletion(text, completion)
-            : undefined;
         const range =
           item.textEdit?.range ??
           item.textEdit?.replace ??
@@ -526,14 +525,16 @@ async function languageComplete(
               to: offset(editor, edit.range.end),
               insert: edit.newText,
             }));
-            if (snippet && typeof snippet.apply === "function") {
-              if (additional.length) {
-                const changes = editor.state.changes(additional);
-                from = changes.mapPos(from, 1);
-                to = changes.mapPos(to, 1);
-                editor.dispatch({ changes, userEvent: "input.complete" });
-              }
-              snippet.apply(editor, choice, from, to);
+            if (item.insertTextFormat === 2) {
+              applySnippetCompletion(
+                editor,
+                choice,
+                text,
+                from,
+                to,
+                context,
+                additional,
+              );
             } else {
               const changes = editor.state.changes([
                 ...additional,
@@ -555,6 +556,7 @@ async function languageComplete(
 }
 export interface EditorProps {
   path: string;
+  workspaceRoot?: string;
   value: string;
   settings: Settings;
   diagnostics: LspDiagnostic[];
@@ -597,9 +599,9 @@ function Editor(props: EditorProps) {
     const completionData = [
       localComplete,
       completeAnyWord,
-      (ctx: CompletionContext) => languageComplete(ctx, current.current.path),
+      (ctx: CompletionContext) => languageComplete(ctx, current.current),
       (ctx: CompletionContext) =>
-        languageComplete(ctx, current.current.path, "extension"),
+        languageComplete(ctx, current.current, "extension"),
       (ctx: CompletionContext) => {
         const word = ctx.matchBefore(/[\w!$]+/);
         return {
@@ -631,7 +633,7 @@ function Editor(props: EditorProps) {
     ];
   }
   const extensionConfig = useRef(new Compartment());
-  const snippetOptions = useRef<ReturnType<typeof snippetCompletion>[]>([]);
+  const snippetOptions = useRef<Completion[]>([]);
   const configuration =
     editorSettingKeys.map((key) => props.settings[key]).join("|") +
     "|" +
@@ -873,13 +875,20 @@ function Editor(props: EditorProps) {
         current.current.languageId ?? languageId(current.current.path);
       const snippets = language ? await extensionSnippets(language) : [];
       if (revision !== extensionRevision || editor.current !== view) return;
-      snippetOptions.current = snippets.map((s) =>
-        snippetCompletion(s.template.replace(/\$([A-Z_][A-Z_0-9]*)/g, ""), {
-          label: s.label,
-          detail: s.detail,
-          type: "snippet",
-        }),
-      );
+      snippetOptions.current = snippets.map(({ label, detail, template }) => ({
+        label,
+        detail,
+        type: "snippet",
+        apply: (editor, completion, from, to) =>
+          applySnippetCompletion(
+            editor,
+            completion,
+            template,
+            from,
+            to,
+            current.current,
+          ),
+      }));
       const { textmateGrammar, textmateHighlighting } =
         await import("../lib/textmate");
       const grammar = await textmateGrammar(current.current.path);

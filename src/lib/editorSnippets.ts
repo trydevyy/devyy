@@ -9,6 +9,7 @@ import {
   type ChangeDesc,
 } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
+import { pickedCompletion, type Completion } from "@codemirror/autocomplete";
 import { EditorView, keymap, showTooltip } from "@codemirror/view";
 import {
   Placeholder,
@@ -41,6 +42,7 @@ interface SnippetOptions {
   undoStopAfter?: boolean;
 }
 type Location = { from: number; to: number };
+type AdditionalEdit = Location & { insert: string };
 const setSnippet = StateEffect.define<SnippetSession | null>();
 
 function activeFields(session: SnippetSession) {
@@ -228,10 +230,14 @@ function expandSnippet(
 ) {
   const snippet = new SnippetParser().parse(template, true, true);
   const line = state.doc.lineAt(location.from);
-  const path = context.path.replace(/\\/g, "/");
+  const root = context.workspaceRoot?.replace(/\\/g, "/").replace(/\/$/, "");
+  const documentPath = context.path.replace(/\\/g, "/");
+  const path =
+    root && !/^(?:\/|[\w+.-]+:)/.test(documentPath)
+      ? root + "/" + documentPath
+      : documentPath;
   const name = filename(path);
   const directory = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-  const root = context.workspaceRoot?.replace(/\\/g, "/").replace(/\/$/, "");
   const selected = state.doc.sliceString(location.from, location.to);
   const word = state.wordAt(location.from);
   const now = new Date();
@@ -363,6 +369,10 @@ export async function insertEditorSnippet(
   locations: readonly Location[],
   context: { path: string; workspaceRoot?: string },
   options: SnippetOptions = {},
+  completion?: {
+    item: Completion;
+    additionalEdits?: readonly AdditionalEdit[];
+  },
 ) {
   const state = view.state;
   if (state.readOnly || !locations.length) return false;
@@ -371,12 +381,19 @@ export async function insertEditorSnippet(
     : undefined;
   if (
     view.state.doc !== state.doc ||
+    (completion && view.state.selection !== state.selection) ||
     view.state.readOnly ||
     !view.dom.isConnected
   )
     return false;
-  const replacements = locations
-    .map((location, site) => ({
+  const replacements = [
+    ...(completion?.additionalEdits ?? []).map(({ from, to, insert }) => ({
+      from,
+      to,
+      text: state.toText(insert),
+      fields: [],
+    })),
+    ...locations.map((location, site) => ({
       ...location,
       ...expandSnippet(
         template.replace(/\r\n/g, "\n"),
@@ -386,8 +403,8 @@ export async function insertEditorSnippet(
         site,
         !!options.keepWhitespace,
       ),
-    }))
-    .sort((a, b) => a.from - b.from || a.to - b.to);
+    })),
+  ].sort((a, b) => a.from - b.from || a.to - b.to);
   let previous: Location | undefined;
   let delta = 0;
   const fields: SnippetField[] = [];
@@ -397,7 +414,8 @@ export async function insertEditorSnippet(
       replacement.to > state.doc.length ||
       replacement.from > replacement.to ||
       (previous &&
-        (previous.to > replacement.from || previous.from === replacement.from))
+        (previous.to > replacement.from ||
+          (!completion && previous.from === replacement.from)))
     )
       return false;
     const start = replacement.from + delta;
@@ -426,14 +444,59 @@ export async function insertEditorSnippet(
     })),
     selection: fieldSelection(fields, Number.isFinite(active) ? active : 0),
     effects: setSnippet.of(Number.isFinite(active) ? { fields, active } : null),
-    annotations:
-      undoBefore || undoAfter
-        ? isolateHistory.of(
-            undoBefore && undoAfter ? "full" : undoBefore ? "before" : "after",
-          )
-        : undefined,
+    annotations: [
+      ...(undoBefore || undoAfter
+        ? [
+            isolateHistory.of(
+              undoBefore && undoAfter
+                ? "full"
+                : undoBefore
+                  ? "before"
+                  : "after",
+            ),
+          ]
+        : []),
+      ...(completion ? [pickedCompletion.of(completion.item)] : []),
+    ],
     scrollIntoView: true,
-    userEvent: "input.snippet",
+    userEvent: completion ? "input.complete" : "input.snippet",
   });
   return true;
+}
+
+export function applySnippetCompletion(
+  view: EditorView,
+  completion: Completion,
+  template: string,
+  from: number,
+  to: number,
+  context: Parameters<typeof insertEditorSnippet>[3],
+  additionalEdits?: readonly AdditionalEdit[],
+) {
+  const { doc, selection } = view.state;
+  const prefix = doc.sliceString(from, to);
+  const locations = selection.ranges.flatMap((range) => {
+    const start = range.from + from - selection.main.from;
+    const end =
+      to === selection.main.from
+        ? range.to
+        : range.from + to - selection.main.from;
+    return range === selection.main ||
+      (start >= 0 &&
+        end <= doc.length &&
+        (from === to || doc.sliceString(start, end) === prefix))
+      ? [{ from: start, to: end }]
+      : [];
+  });
+  void insertEditorSnippet(
+    view,
+    template,
+    locations,
+    context,
+    {},
+    {
+      item: completion,
+      additionalEdits,
+    },
+  );
 }
