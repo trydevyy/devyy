@@ -479,12 +479,18 @@ module.exports = function installRuntime(api, host) {
           edit.replace(loc, text);
         }, options);
       },
-      revealRange: (r, revealType) =>
-        request("revealRange", {
+      revealRange: (r, revealType = 0) => {
+        void request("revealRange", {
           uri: doc.uri.toString(),
           range: r,
           revealType,
-        }),
+        }).catch((error) =>
+          emit("output", {
+            text: `Editor reveal: ${error.message}`,
+            level: "warn",
+          }),
+        );
+      },
       setDecorations: (type, rangesOrOptions) => {
         const list = Array.isArray(rangesOrOptions) ? rangesOrOptions : [];
         const ranges = list.map((item) => {
@@ -1251,7 +1257,7 @@ module.exports = function installRuntime(api, host) {
     showTextDocument: async (value, options, preserveFocus) => {
       if (typeof options === "number")
         options = { viewColumn: options, preserveFocus: !!preserveFocus };
-      const doc = await openDocument(value);
+      const doc = await openDocument(Uri.isUri(value?.uri) ? value.uri : value);
       const shown = await request("showDocument", {
         uri: doc.uri.toString(),
         text: doc.getText(),
@@ -1261,6 +1267,7 @@ module.exports = function installRuntime(api, host) {
       });
       if (shown === false)
         throw new Error(`Could not show document ${doc.uri}`);
+      if (shown && typeof shown === "object") return makeEditor(doc, shown);
       return activeEditor?.document === doc
         ? activeEditor
         : makeEditor(doc, {

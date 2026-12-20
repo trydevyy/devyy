@@ -164,6 +164,142 @@ async function request(
   return response.result;
 }
 
+test("extension reveals scroll their split pane without changing selection or focus", async ({
+  page,
+}) => {
+  await fixture(page);
+  const uri = "memory:/reveal.txt";
+  await request(page, "showDocument", {
+    uri,
+    text: Array.from({ length: 300 }, (_, index) => `Reveal row ${index}`).join(
+      "\n",
+    ),
+  });
+  const left = page.locator(
+    '.editor-document[data-path="memory:/reveal.txt"] .cm-content',
+  );
+  await expect(left).toBeFocused();
+  const shown = await request(page, "showDocument", {
+    uri: "memory:/focused.txt",
+    text: "Focused editor",
+    options: {
+      viewColumn: -2,
+      preserveFocus: true,
+      selection: {
+        start: { line: 0, character: 1 },
+        end: { line: 0, character: 5 },
+      },
+    },
+  });
+  expect(shown).toEqual({
+    viewColumn: 2,
+    selections: [
+      { anchor: { line: 0, character: 1 }, active: { line: 0, character: 5 } },
+    ],
+  });
+  await expect(left).toBeFocused();
+  const source = page.locator(
+    '.editor-document[data-path="memory:/reveal.txt"]',
+  );
+  const focused = page.locator(
+    '.editor-document[data-path="memory:/focused.txt"] .cm-content',
+  );
+  const scroller = source.locator(".cm-scroller");
+  await expect(source).toBeVisible();
+  await focused.focus();
+  const reveal = (line: number, revealType: number, endLine = line) =>
+    request(page, "revealRange", {
+      uri,
+      revealType,
+      range: {
+        start: { line, character: 0 },
+        end: { line: endLine, character: 6 },
+      },
+    });
+  const scrollTop = () => scroller.evaluate((element) => element.scrollTop);
+  const measure = (line: number) =>
+    source
+      .getByText(`Reveal row ${line}`, { exact: true })
+      .evaluate((element) => {
+        const viewport = element
+          .closest(".cm-scroller")!
+          .getBoundingClientRect();
+        const row = element.getBoundingClientRect();
+        return {
+          top: row.top - viewport.top,
+          bottom: row.bottom - viewport.top,
+          height: viewport.height,
+        };
+      });
+  await reveal(120, 0, 124);
+  await expect
+    .poll(async () => (await measure(120)).top)
+    .toBeGreaterThanOrEqual(0);
+  await expect
+    .poll(async () => {
+      const row = await measure(124);
+      return row.bottom <= row.height;
+    })
+    .toBe(true);
+
+  await reveal(180, 2);
+  await expect
+    .poll(async () => {
+      const row = await measure(180);
+      return row.top / row.height;
+    })
+    .toBeGreaterThan(0.35);
+  const centered = await scrollTop();
+  await reveal(183, 2);
+  await expect.poll(scrollTop).toBe(centered);
+
+  await reveal(183, 1);
+  await expect.poll(scrollTop).toBeGreaterThan(centered);
+  await reveal(210, 3, 220);
+  await expect
+    .poll(async () => Math.abs((await measure(210)).top))
+    .toBeLessThan(8);
+  await expect(focused).toBeFocused();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { apiCalls } = window as unknown as {
+          apiCalls: {
+            method: string;
+            params: {
+              activeUri?: string;
+              documents?: {
+                uri: string;
+                selections?: { active: { line: number; character: number } }[];
+              }[];
+            };
+          }[];
+        };
+        const last = apiCalls
+          .filter(({ method }) => method === "editorState")
+          .at(-1)?.params;
+        return {
+          active: last?.activeUri,
+          cursor: last?.documents?.find(
+            ({ uri }) => uri === "memory:/reveal.txt",
+          )?.selections?.[0]?.active,
+        };
+      }),
+    )
+    .toEqual({
+      active: "memory:/focused.txt",
+      cursor: { line: 0, character: 0 },
+    });
+
+  await request(page, "showDocument", {
+    uri: "memory:/standalone.txt",
+    text: "Standalone editor",
+  });
+  await expect(source).toBeHidden();
+  await reveal(5, 1);
+  await expect(source).toBeHidden();
+});
+
 test("extension save edits reach the writer and stale edits preserve the new buffer", async ({
   page,
 }) => {

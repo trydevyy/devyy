@@ -1790,6 +1790,74 @@ test(
   },
 );
 
+test(
+  "showTextDocument uses the existing document and returns its placed selection",
+  { timeout: 8000 },
+  async (t) => {
+    const f = await fixture(t);
+    const ext = await f.extension(
+      "show-and-reveal",
+      { activationEvents: ["*"] },
+      `
+    const { workspace, window, commands, Position, Range, ViewColumn, TextEditorRevealType } = require('vscode');
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(commands.registerCommand('editor.showAndReveal', async () => {
+        const doc = await workspace.openTextDocument({ language: 'plaintext', content: 'original buffer' });
+        const range = new Range(new Position(0, 1), new Position(0, 5));
+        const editor = await window.showTextDocument(doc, { viewColumn: ViewColumn.Beside, preserveFocus: true, selection: range });
+        return {
+          sameDoc: editor.document === doc,
+          column: editor.viewColumn,
+          selected: editor.document.getText(editor.selection),
+          revealIsVoid: editor.revealRange(range, TextEditorRevealType.AtTop) === undefined,
+        };
+      }));
+    };
+    `,
+    );
+    const statuses = await f.request("initialize", {
+      extensions: [ext],
+      storageRoot: path.join(f.root, "state"),
+    });
+    assert.equal(statuses[0].status, "active", statuses[0].error);
+    const showing = f.request("command", { id: "editor.showAndReveal" });
+    const show = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "showDocument",
+    );
+    assert.match(show.params.uri, /^untitled:/);
+    assert.equal(show.params.text, "original buffer");
+    assert.equal(show.params.options.preserveFocus, true);
+    await f.request("workbenchResponse", {
+      id: show.id,
+      result: {
+        viewColumn: 2,
+        selections: [
+          {
+            anchor: { line: 0, character: 1 },
+            active: { line: 0, character: 5 },
+          },
+        ],
+      },
+    });
+    assert.deepEqual(await showing, {
+      sameDoc: true,
+      column: 2,
+      selected: "rigi",
+      revealIsVoid: true,
+    });
+    const reveal = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "revealRange",
+    );
+    assert.equal(reveal.params.uri, show.params.uri);
+    assert.equal(reveal.params.revealType, 3);
+    await f.request("workbenchResponse", { id: reveal.id, result: null });
+  },
+);
+
 test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
   const f = await fixture(t);
   const ext = await f.extension(

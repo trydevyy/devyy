@@ -13,6 +13,8 @@
 - Extensions can participate in manual and automatic text document saves with `onWillSaveTextDocument`. Their asynchronous edits run in order within a shared time budget and are skipped if the buffer changes while they are pending.
 - Document change events carry individual edit ranges, including multi-cursor edits, and identify undo and redo. Save-state changes emit an event without text edits.
 - Extensions receive selection changes with keyboard, mouse, or command reasons when known. Split panes expose tab groups with stable tab handles, and repeated snapshots leave selection, viewport, and tab listeners idle.
+- Extension range reveals scroll the intended split pane without moving the caret, changing focus, or opening hidden tabs. All four reveal modes are supported.
+- `showTextDocument` reuses existing document objects and returns the editor with its requested selection applied. Opening beside another editor can preserve that editor’s focus.
 
 ## v0.5.0 (2026-12-20)
 

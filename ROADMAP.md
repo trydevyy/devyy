@@ -10,6 +10,7 @@
 - [x] Run text-document save participants with asynchronous edits, version checks, and a shared timeout.
 - [x] Deliver incremental text-document transactions, UTF-16 ranges, undo and redo reasons, and save-state events.
 - [x] Report selection origins, deduplicate viewport and selection events, and keep tab handles stable across split changes.
+- [x] Reveal extension text ranges without moving the caret or taking focus, and return placed editors with their initial selection from `showTextDocument`.
 - [ ] Reproduce the reported Windows host exit and verify GitLens and Error Lens activation with their real packages.
 - [ ] Track stable API coverage against a pinned VS Code API version and verify behavior through the workbench on macOS, Linux, and Windows.
 - [ ] Complete the compatibility gaps documented below, including scoped settings, extension activation, language features, and workbench integrations.
@@ -206,7 +207,7 @@ While Devyy exposes `TextEditor`, `TextDocument`, and `TextEditorEdit` across th
 
 - **Editor Viewport & Scroll Control (`TextEditor.revealRange`)**:
   - _Extension Host_: Implemented. Receives range and `TextEditorRevealType` enums.
-  - _Devyy Integration_: Rendered in `jumpTo` translating `TextEditorRevealType.AtTop` (3) to `y: "start"`, `Default` (0) to `y: "nearest"`, and `InCenter` (1) / `InCenterIfOutsideViewport` (2) to `y: "center"` via `EditorView.scrollIntoView`.
+  - _Devyy Integration_: Applies scroll effects to the requested visible editor. Supports nearest, center, center-if-outside, and top positioning while preserving the selection and focus.
   - _Impact_: "Go to Symbol", "Go to Line", test runner jump-to-failure, and search result navigation.
 
 ### 2. Language Features & LSP Workbench UI

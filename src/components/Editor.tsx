@@ -21,7 +21,7 @@ import { transparentGutters } from "../lib/editorGutters";
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   EditorState,
-  type EditorSelection,
+  EditorSelection,
   Compartment,
   RangeSet,
   StateEffect,
@@ -276,7 +276,64 @@ function offset(view: EditorView, pos: Position) {
   const line = view.state.doc.line(
     Math.max(1, Math.min(pos.line + 1, view.state.doc.lines)),
   );
-  return Math.min(line.to, line.from + pos.character);
+  return Math.min(line.to, line.from + Math.max(0, pos.character));
+}
+export function revealEditorRange(
+  view: EditorView,
+  range: { start: Position; end: Position },
+  revealType = 0,
+) {
+  const anchor = offset(view, range.start);
+  const head = offset(view, range.end);
+  const target = EditorSelection.range(anchor, head);
+  if (revealType === 2) {
+    const start = view.coordsAtPos(anchor, 1);
+    const end = head === anchor ? start : view.coordsAtPos(head, -1);
+    const scroller = view.scrollDOM;
+    const { top, left } = scroller.getBoundingClientRect();
+    const margins = view.state.facet(EditorView.scrollMargins);
+    let topMargin = 0;
+    let bottomMargin = 0;
+    let leftMargin = 0;
+    let rightMargin = 0;
+    for (const margin of margins) {
+      const covered = margin(view);
+      topMargin = Math.max(topMargin, covered?.top ?? 0);
+      bottomMargin = Math.max(bottomMargin, covered?.bottom ?? 0);
+      leftMargin = Math.max(leftMargin, covered?.left ?? 0);
+      rightMargin = Math.max(rightMargin, covered?.right ?? 0);
+    }
+    const viewportTop = top + scroller.clientTop;
+    if (
+      start &&
+      end &&
+      start.top >= viewportTop + topMargin &&
+      end.bottom <= viewportTop + scroller.clientHeight - bottomMargin
+    ) {
+      const viewportLeft = left + scroller.clientLeft;
+      if (
+        Math.min(start.left, end.left) < viewportLeft + leftMargin ||
+        Math.max(start.right, end.right) >
+          viewportLeft + scroller.clientWidth - rightMargin
+      )
+        view.dispatch({
+          effects: EditorView.scrollIntoView(target, { yMargin: 0 }),
+        });
+      return;
+    }
+  }
+  const y =
+    revealType === 3
+      ? "start"
+      : revealType === 1 || revealType === 2
+        ? "center"
+        : "nearest";
+  view.dispatch({
+    effects: EditorView.scrollIntoView(revealType === 3 ? anchor : target, {
+      y,
+      ...(revealType === 3 ? { yMargin: 0 } : {}),
+    }),
+  });
 }
 interface CompletionItem {
   label: string;

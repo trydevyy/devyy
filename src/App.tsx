@@ -118,6 +118,7 @@ const DiffEditor = lazy(() => import("./components/DiffEditor"));
 import Editor, {
   editorSelectionKind,
   offset,
+  revealEditorRange,
   toPosition,
 } from "./components/Editor";
 import ProblemList from "./components/ProblemList";
@@ -2201,7 +2202,8 @@ export default function App() {
         return saveAll();
       case "showDocument": {
         const uri = String(p.uri),
-          previous = activeRef.current;
+          previous = activeRef.current,
+          root = wsRef.current.root;
         let path = pathFor(uri);
         if (path) await openFile(path);
         else {
@@ -2234,7 +2236,11 @@ export default function App() {
           setActive(path);
           activeRef.current = path;
         }
-        if (!tabsRef.current.some((tab) => tab.path === path)) return false;
+        if (
+          root !== wsRef.current.root ||
+          !tabsRef.current.some((tab) => tab.path === path)
+        )
+          return false;
         const options = p.options as
           | {
               preserveFocus?: boolean;
@@ -2245,35 +2251,53 @@ export default function App() {
               };
             }
           | undefined;
-        if (
+        const beside =
           (options?.viewColumn === -2 || options?.viewColumn === 2) &&
-          previous &&
+          !!previous &&
           previous !== path &&
-          tabsRef.current.some((tab) => tab.path === previous)
-        )
-          setFileSplits((groups) => pairTabs(groups, previous, path!));
-        if (options?.preserveFocus && previous && previous !== path) {
+          tabsRef.current.some((tab) => tab.path === previous);
+        const documentPath = path;
+        if (beside)
+          setFileSplits((groups) => pairTabs(groups, previous, documentPath));
+        if (options?.preserveFocus && beside) {
           setActive(previous);
           activeRef.current = previous;
         }
-        if (options?.selection) {
-          const selection = options.selection;
-          setTimeout(() => {
-            const view = views.current.get(path!);
-            if (view)
-              view.dispatch({
-                selection: {
-                  anchor: offset(view, selection.start),
-                  head: offset(view, selection.end),
-                },
-                effects: EditorView.scrollIntoView(
-                  offset(view, selection.start),
-                  { y: "center" },
-                ),
-              });
-          }, 40);
+        await afterWorkspacePaint();
+        if (
+          root !== wsRef.current.root ||
+          !tabsRef.current.some((tab) => tab.path === documentPath)
+        )
+          return false;
+        const view = views.current.get(documentPath);
+        if (!view?.scrollDOM.clientHeight) return true;
+        const selection = options?.selection;
+        if (selection) {
+          const anchor = offset(view, selection.start);
+          const head = offset(view, selection.end);
+          view.dispatch({
+            userEvent: "select.command",
+            selection: { anchor, head },
+            effects: EditorView.scrollIntoView(
+              EditorSelection.range(anchor, head),
+              { y: "center" },
+            ),
+          });
         }
-        return true;
+        if (!options?.preserveFocus && activeRef.current === documentPath)
+          view.focus();
+        publishExtensionState.current();
+        return {
+          viewColumn:
+            Number(
+              view.dom.closest<HTMLElement>(".editor-document")?.dataset
+                .viewColumn,
+            ) || 1,
+          selections: view.state.selection.ranges.map(({ anchor, head }) => ({
+            anchor: toPosition(view, anchor),
+            active: toPosition(view, head),
+          })),
+        };
       }
       case "saveDocument": {
         const path = p.uri ? pathFor(String(p.uri)) : activeRef.current;
@@ -2320,15 +2344,17 @@ export default function App() {
       }
       case "revealRange": {
         const path = pathFor(String(p.uri));
+        const view = path ? views.current.get(path) : undefined;
+        if (!view?.scrollDOM.clientHeight) return null;
         const range = p.range as {
           start: { line: number; character: number };
-          end?: { line: number; character: number };
+          end: { line: number; character: number };
         };
-        const revealType = typeof p.revealType === "number" ? p.revealType : 0;
-        if (path) {
-          if (activeRef.current !== path) await openFile(path);
-          jumpTo(path, range.start.line + 1, range.start.character, revealType);
-        }
+        revealEditorRange(
+          view,
+          range,
+          typeof p.revealType === "number" ? p.revealType : 0,
+        );
         return null;
       }
       case "diff": {
@@ -2447,15 +2473,13 @@ export default function App() {
         );
     }
   }
-  function jumpTo(path: string, line: number, character = 0, revealType = 0) {
+  function jumpTo(path: string, line: number, character = 0) {
     const view = views.current.get(path);
     if (!view) return;
     const pos = offset(view, { line: line - 1, character });
-    const y =
-      revealType === 3 ? "start" : revealType === 0 ? "nearest" : "center";
     view.dispatch({
       selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y }),
+      effects: EditorView.scrollIntoView(pos),
     });
     view.focus();
   }
@@ -5199,6 +5223,7 @@ export default function App() {
       <div
         key={t.path}
         data-path={t.path}
+        data-view-column={visible ? index + 1 : undefined}
         className={`editor-stack editor-document ${visible ? "visible" : ""}`}
         style={{
           order: index === 1 ? 2 : 0,
