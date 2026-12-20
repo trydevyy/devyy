@@ -276,6 +276,7 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
             }
             if (method === "fileOperations") {
               const files = params.files as { uri?: string }[];
+              if (params.relocate) return files;
               return !files.some(({ uri }) => uri === "file:///missing.txt");
             }
           }
@@ -854,6 +855,41 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect.poll(latestEditorState).toMatchObject({
     notebookTabs: [{ key: notebookKey, isDirty: false }],
   });
+  const renamedNotebook = "file:///renamed.cells";
+  await workbenchRequest("workspaceResourceOperation", {
+    operation: {
+      kind: "rename",
+      oldUri: notebook.uri,
+      newUri: renamedNotebook,
+    },
+    changes: [{ from: notebook.uri, to: renamedNotebook }],
+  });
+  await expect(page.getByRole("tab", { name: "renamed.cells" })).toBeVisible();
+  await expect(
+    notebookEditor.getByRole("textbox", { name: "Cell 3 source" }),
+  ).toHaveValue("updated cell");
+  await expect.poll(latestEditorState).toMatchObject({
+    notebookTabs: [{ key: notebookKey, uri: renamedNotebook }],
+  });
+  await workbenchRequest("workspaceResourceOperation", {
+    operation: {
+      kind: "rename",
+      oldUri: renamedNotebook,
+      newUri: notebook.uri,
+    },
+    changes: [{ from: renamedNotebook, to: notebook.uri }],
+  });
+  await expect(page.getByRole("tab", { name: "sample.cells" })).toBeVisible();
+  await workbenchRequest("workspaceResourceOperation", {
+    operation: { kind: "delete", uri: "memory:/mixed.txt" },
+    changes: [{ from: "memory:/mixed.txt" }],
+  });
+  const deletion = page.getByRole("alertdialog", {
+    name: "Discard changes and delete files?",
+  });
+  await expect(deletion).toBeVisible();
+  await deletion.getByRole("button", { name: "Discard and delete" }).click();
+  await expect(page.getByRole("tab", { name: "mixed.txt" })).toHaveCount(0);
   const modified = "file:///modified.cells";
   await workbenchRequest("diff", {
     original: { uri: notebook.uri, text: "old cell" },

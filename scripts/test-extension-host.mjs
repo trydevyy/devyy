@@ -3480,8 +3480,7 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         edit.set(doc.uri, [v.NotebookEdit.insertCells(0, [
           new v.NotebookCellData(v.NotebookCellKind.Markup, 'companion', 'markdown'),
         ])]);
-        if (mode === "protected") edit.deleteFile(doc.uri);
-        else if (mode === "fail") {
+        if (mode === "fail") {
           edit.createFile(v.Uri.joinPath(folder, 'before-failure.txt'));
           edit.deleteFile(v.Uri.joinPath(folder, 'missing.txt'));
           edit.createFile(v.Uri.joinPath(folder, 'after-failure.txt'));
@@ -3508,6 +3507,18 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         edit.set(notebook, [v.NotebookEdit.insertCells(0, [
           new v.NotebookCellData(v.NotebookCellKind.Markup, 'edited after rename', 'markdown'),
         ])]);
+        return v.workspace.applyEdit(edit);
+      });
+      v.commands.registerCommand('tabs.relocateLive', async (from, to) => {
+        const edit = new v.WorkspaceEdit();
+        if (to) {
+          edit.renameFile(v.Uri.parse(from), v.Uri.parse(to));
+          if (from.endsWith(".cells")) edit.set(v.Uri.parse(to), [v.NotebookEdit.insertCells(0, [
+            new v.NotebookCellData(v.NotebookCellKind.Markup, 'edited live notebook', 'markdown'),
+          ])]);
+          else edit.insert(v.Uri.parse(to), new v.Position(0, 0), 'renamed: ');
+        }
+        else edit.deleteFile(v.Uri.parse(from));
         return v.workspace.applyEdit(edit);
       });
       v.commands.registerCommand('tabs.inspect', () => {
@@ -3828,7 +3839,6 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   );
   await history("undo");
 
-  assert.equal(await command("tabs.withFiles", ["protected"]), false);
   const obsolete = path.join(f.root, "obsolete.txt");
   await writeFile(obsolete, "remove me");
   const withFiles = command("tabs.withFiles");
@@ -3996,6 +4006,75 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     ]),
     "seed edited",
   );
+  const relocate = async (from, to) => {
+    const operation = command("tabs.relocateLive", [from, to]);
+    const workbench = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" &&
+        payload.method === "workspaceResourceOperation" &&
+        payload.params.changes.some((change) => change.from === from),
+    );
+    assert.deepEqual(workbench.params.changes, [to ? { from, to } : { from }]);
+    const applied = await f.request("fileOperations", {
+      files: [workbench.params.operation],
+      reportApplied: true,
+      relocate: true,
+    });
+    await reply(workbench, applied);
+    if (to?.endsWith(".txt")) {
+      const afterRename = await waitForHostEvent(
+        f,
+        ({ event, payload }) =>
+          event === "workbenchRequest" &&
+          payload.method === "applyEdit" &&
+          payload.params.documents.some(({ uri }) => uri === to),
+      );
+      assert.equal(
+        afterRename.params.documents[0].textBefore,
+        "created text again",
+      );
+      await reply(afterRename, true);
+    }
+    assert.equal(await operation, true);
+  };
+  const createdUri = pathToFileURL(
+    path.join(f.root, "ordered-created.txt"),
+  ).href;
+  const liveTextUri = pathToFileURL(path.join(f.root, "live-text.txt")).href;
+  await relocate(createdUri, liveTextUri);
+  assert.equal(
+    await command("tabs.read", [liveTextUri]),
+    "renamed: created text again",
+  );
+  await relocate(liveTextUri);
+  await assert.rejects(readFile(path.join(f.root, "live-text.txt")), {
+    code: "ENOENT",
+  });
+  const orderedNotebook = pathToFileURL(
+    path.join(f.root, "ordered.cells"),
+  ).href;
+  const liveNotebook = pathToFileURL(path.join(f.root, "live.cells")).href;
+  await relocate(orderedNotebook, liveNotebook);
+  assert.deepEqual(await command("tabs.resources"), [liveNotebook]);
+  assert.equal(cellsInWorkbench()[0].text, "edited live notebook");
+  const liveSession = f.events.findLast(
+    ({ event }) => event === "notebookStructure",
+  ).payload.session;
+  assert.equal(
+    await f.request("notebookSave", {
+      uri: liveNotebook,
+      session: liveSession,
+    }),
+    true,
+  );
+  assert.equal(
+    JSON.parse(await readFile(path.join(f.root, "live.cells"), "utf8"))[0]
+      .source,
+    "edited live notebook",
+  );
+  await relocate(liveNotebook);
+  assert.deepEqual(await command("tabs.resources"), []);
   await assert.rejects(readFile(path.join(f.root, "ordered-source.txt")), {
     code: "ENOENT",
   });

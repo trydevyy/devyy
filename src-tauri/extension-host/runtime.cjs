@@ -139,6 +139,7 @@ module.exports = function installRuntime(api, host) {
   let visibleNotebookEditors = [];
   let activeNotebookEditor;
   let managedUris = new Set();
+  const relocatedResources = new Map();
   const environments = new Map();
   function position(value) {
     return new Position(value.line, value.character);
@@ -1028,6 +1029,76 @@ module.exports = function installRuntime(api, host) {
       );
     });
   }
+  function liveResourceChanges(operation) {
+    const source = Uri.revive(
+      operation.kind === "rename" ? operation.oldUri : operation.uri,
+    );
+    const destination =
+      operation.kind === "rename" ? Uri.revive(operation.newUri) : undefined;
+    const resources = new Set([
+      ...managedUris,
+      ...notebookDocuments.keys(),
+      ...[...documents].filter(([, doc]) => doc.isDirty).map(([uri]) => uri),
+    ]);
+    const changes = [];
+    for (const from of resources) {
+      const uri = Uri.parse(from);
+      if (!fileOperationTouches({ kind: "delete", uri: source }, uri)) continue;
+      const relative =
+        source.scheme === "file" && process.platform === "win32"
+          ? path.win32.relative(source.fsPath, uri.fsPath).replace(/\\/g, "/")
+          : path.posix.relative(source.path, uri.path);
+      const to = destination
+        ?.with({
+          path: relative
+            ? path.posix.join(destination.path, relative)
+            : destination.path,
+          query: uri.query,
+          fragment: uri.fragment,
+        })
+        .toString();
+      changes.push({ from, to });
+    }
+    return changes;
+  }
+  function relocateLiveResources(changes) {
+    for (const { from, to } of changes) {
+      if (from === to) continue;
+      for (const [original, target] of relocatedResources)
+        if (target === from) relocatedResources.set(original, to);
+      relocatedResources.set(from, to);
+      const notebook = notebookDocuments.get(from);
+      if (notebook) {
+        notebookDocuments.delete(from);
+        const reported = reportedNotebookResources.delete(from);
+        if (to) {
+          notebook.uri = Uri.parse(to);
+          notebookDocuments.set(to, notebook);
+          if (reported) reportedNotebookResources.add(to);
+        } else {
+          notebook.isClosed = true;
+          for (const cell of notebook.getCells()) closeNotebookCell(cell);
+          event("workspace.onDidCloseNotebookDocument").fire(notebook);
+        }
+      }
+      const document = documents.get(from);
+      editorModels.delete(from);
+      if (!document) continue;
+      const managed = managedUris.delete(from);
+      documents.delete(from);
+      document.isClosed = true;
+      documentClosed.fire(document);
+      if (to) {
+        updateDocument({
+          uri: to,
+          text: document.getText(),
+          languageId: document.languageId,
+          isDirty: document.isDirty,
+        });
+        if (managed) managedUris.add(to);
+      }
+    }
+  }
   const isNotebookEdit = ([uri, edits]) =>
     uri.scheme === "vscode-notebook-cell" ||
     edits.some((entry) => entry instanceof api.NotebookEdit);
@@ -1036,20 +1107,6 @@ module.exports = function installRuntime(api, host) {
     const groups = edit.editGroups.map((group) =>
       [...group.values()].filter(([, edits]) => edits.length),
     );
-    const alreadyEdited = [];
-    for (const [index, operation] of operations.entries()) {
-      alreadyEdited.push(...groups[index].map(([uri]) => uri));
-      if (
-        alreadyEdited.some((uri) => fileOperationTouches(operation, uri)) ||
-        [...notebookDocuments.values()].some(({ uri }) =>
-          fileOperationTouches(operation, uri),
-        ) ||
-        [...managedUris].some((uri) =>
-          fileOperationTouches(operation, Uri.parse(uri)),
-        )
-      )
-        return false;
-    }
     const completed = [];
     for (let index = 0; index < groups.length; index++) {
       const entries = groups[index];
@@ -1085,8 +1142,29 @@ module.exports = function installRuntime(api, host) {
             .filter(({ isDirty }) => isDirty)
             .map(({ uri }) => uri),
         ];
-        if (openResources.some((uri) => fileOperationTouches(operation, uri)))
-          return false;
+        if (openResources.some((uri) => fileOperationTouches(operation, uri))) {
+          if (operation.kind === "create") return false;
+          const changes = liveResourceChanges(operation);
+          if (
+            !changes.length ||
+            changes.some(
+              ({ from, to }) =>
+                to !== from &&
+                to &&
+                (notebookDocuments.has(to) ||
+                  managedUris.has(to) ||
+                  documents.get(to)?.isDirty),
+            )
+          )
+            return false;
+          const applied = await request("workspaceResourceOperation", {
+            operation,
+            changes,
+          });
+          if (!Array.isArray(applied)) return false;
+          completed.push(...applied);
+          continue;
+        }
         const applied = await runtime.methods.fileOperations({
           files: [operation],
           reportApplied: true,
@@ -1226,6 +1304,7 @@ module.exports = function installRuntime(api, host) {
   async function saveNotebook(notebook) {
     if (notebook.isClosed || !canSaveNotebook(notebook)) return false;
     const state = notebookState.get(notebook);
+    if (state.relocating) return false;
     const previous = state.saving;
     const saving = (async () => {
       if (previous) await previous.catch(() => {});
@@ -1755,10 +1834,12 @@ module.exports = function installRuntime(api, host) {
     async applyEdit(edit) {
       const entries = edit.entries();
       if (
-        edit.fileOperations.some((op) =>
-          entries.some(
-            ([uri, edits]) => edits.length && fileOperationTouches(op, uri),
-          ),
+        edit.fileOperations.some(
+          (op) =>
+            (op.kind !== "create" && liveResourceChanges(op).length > 0) ||
+            entries.some(
+              ([uri, edits]) => edits.length && fileOperationTouches(op, uri),
+            ),
         )
       ) {
         await Promise.resolve();
@@ -2041,21 +2122,29 @@ module.exports = function installRuntime(api, host) {
             tabModels,
           );
           tabModels.get(opened).key = key;
+          tabModels.get(opened).inputUri = entry.inputUri;
           tabs.opened.push(opened);
           return opened;
         }
+        const model = tabModels.get(tab);
+        const inputChanged = model.inputUri !== entry.inputUri;
         if (
+          inputChanged ||
           tab.label !== label ||
           tab.isActive !== isActive ||
           tab.isDirty !== isDirty ||
           tab.group !== group
         ) {
-          Object.assign(tabModels.get(tab), {
+          Object.assign(model, {
             label,
             isActive,
             isDirty,
             group,
           });
+          if (inputChanged) {
+            model.input = entry.input();
+            model.inputUri = entry.inputUri;
+          }
           tabs.changed.add(tab);
         }
         return tab;
@@ -4087,74 +4176,127 @@ module.exports = function installRuntime(api, host) {
             files: deleted.map((uri) => Uri.parse(uri)),
           });
       },
-      async fileOperations({ files = [], reportApplied = false }) {
-        const applied = [];
-        const record = (operation) => {
-          if (!reportApplied) return;
-          for (const [key, document] of documents) {
-            if (!fileOperationTouches(operation, document.uri)) continue;
-            documents.delete(key);
-            editorModels.delete(key);
-            document.isClosed = true;
-            documentClosed.fire(document);
-          }
-          applied.push(operation);
-        };
-        for (const op of files) {
-          const revive = (u) => Uri.revive(u);
-          if (op.kind === "create") {
-            const u = revive(op.uri);
-            const overwrite = op.options?.overwrite === true;
-            try {
-              await api.workspace.fs.writeFile(u, Buffer.alloc(0), {
-                overwrite,
+      async fileOperations({
+        files = [],
+        reportApplied = false,
+        relocate = false,
+        expectedChanges,
+      }) {
+        if (relocate && (files.length !== 1 || files[0].kind === "create"))
+          throw new Error("Expected one rename or delete operation.");
+        const changes = relocate ? liveResourceChanges(files[0]) : [];
+        if (
+          relocate &&
+          expectedChanges &&
+          (changes.length !== expectedChanges.length ||
+            changes.some(
+              ({ from, to }) =>
+                !expectedChanges.some(
+                  (change) => change.from === from && change.to === to,
+                ),
+            ))
+        )
+          throw new Error("Open resources changed before the file operation.");
+        const notebooks = changes.flatMap(({ from }) => {
+          const notebook = notebookDocuments.get(from);
+          return notebook ? [notebookState.get(notebook)] : [];
+        });
+        if (
+          notebooks.some(
+            (state) => state.workspaceEdit || state.relocating || state.saving,
+          )
+        )
+          throw new Error("A notebook operation is already in progress.");
+        for (const state of notebooks) state.relocating = true;
+        try {
+          const applied = [];
+          const record = (operation) => {
+            if (!reportApplied) return;
+            if (operation.kind !== "delete") {
+              const destination =
+                operation.kind === "rename" ? operation.newUri : operation.uri;
+              for (const from of relocatedResources.keys())
+                if (
+                  fileOperationTouches(
+                    { kind: "create", uri: destination },
+                    Uri.parse(from),
+                  )
+                )
+                  relocatedResources.delete(from);
+            }
+            relocateLiveResources(changes);
+            const destinations = new Set(changes.map(({ to }) => to));
+            for (const [key, document] of documents) {
+              if (
+                destinations.has(key) ||
+                !fileOperationTouches(operation, document.uri)
+              )
+                continue;
+              documents.delete(key);
+              editorModels.delete(key);
+              document.isClosed = true;
+              documentClosed.fire(document);
+            }
+            applied.push(operation);
+          };
+          for (const op of files) {
+            const revive = (u) => Uri.revive(u);
+            if (op.kind === "create") {
+              const u = revive(op.uri);
+              const overwrite = op.options?.overwrite === true;
+              try {
+                await api.workspace.fs.writeFile(u, Buffer.alloc(0), {
+                  overwrite,
+                });
+              } catch (error) {
+                if (
+                  !overwrite &&
+                  op.options?.ignoreIfExists &&
+                  error.code === "FileExists"
+                )
+                  continue;
+                throw error;
+              }
+              record(op);
+              event("workspace.onDidCreateFiles").fire({ files: [u] });
+            } else if (op.kind === "delete") {
+              const u = revive(op.uri);
+              try {
+                await api.workspace.fs.delete(u, op.options);
+              } catch (error) {
+                if (
+                  op.options?.ignoreIfNotExists &&
+                  error.code === "FileNotFound"
+                )
+                  continue;
+                throw error;
+              }
+              record(op);
+              event("workspace.onDidDeleteFiles").fire({ files: [u] });
+            } else if (op.kind === "rename") {
+              const oldUri = revive(op.oldUri),
+                newUri = revive(op.newUri);
+              try {
+                await api.workspace.fs.rename(oldUri, newUri, op.options);
+              } catch (error) {
+                if (
+                  !op.options?.overwrite &&
+                  op.options?.ignoreIfExists &&
+                  error.code === "FileExists"
+                )
+                  continue;
+                throw error;
+              }
+              record(op);
+              event("workspace.onDidRenameFiles").fire({
+                files: [{ oldUri, newUri }],
               });
-            } catch (error) {
-              if (
-                !overwrite &&
-                op.options?.ignoreIfExists &&
-                error.code === "FileExists"
-              )
-                continue;
-              throw error;
             }
-            record(op);
-            event("workspace.onDidCreateFiles").fire({ files: [u] });
-          } else if (op.kind === "delete") {
-            const u = revive(op.uri);
-            try {
-              await api.workspace.fs.delete(u, op.options);
-            } catch (error) {
-              if (
-                op.options?.ignoreIfNotExists &&
-                error.code === "FileNotFound"
-              )
-                continue;
-              throw error;
-            }
-            record(op);
-            event("workspace.onDidDeleteFiles").fire({ files: [u] });
-          } else if (op.kind === "rename") {
-            const oldUri = revive(op.oldUri),
-              newUri = revive(op.newUri);
-            try {
-              await api.workspace.fs.rename(oldUri, newUri, op.options);
-            } catch (error) {
-              if (
-                !op.options?.overwrite &&
-                op.options?.ignoreIfExists &&
-                error.code === "FileExists"
-              )
-                continue;
-              throw error;
-            }
-            record(op);
-            event("workspace.onDidRenameFiles").fire({
-              files: [{ oldUri, newUri }],
-            });
           }
+          return reportApplied ? applied : true;
+        } finally {
+          for (const state of notebooks) state.relocating = false;
         }
-        return reportApplied ? applied : true;
       },
       workbenchResponse({ id, result, error }) {
         const entry = pending.get(id);
@@ -4175,6 +4317,31 @@ module.exports = function installRuntime(api, host) {
         themeKind,
         focused: focus,
       }) {
+        if (relocatedResources.size) {
+          const reported = new Set(
+            [...values, ...notebookTabs].map(({ uri }) => documentKey(uri)),
+          );
+          const resolve = (uri) => {
+            const key = documentKey(uri);
+            return relocatedResources.has(key)
+              ? relocatedResources.get(key)
+              : uri;
+          };
+          const rebase = (entries) =>
+            entries.flatMap((entry) => {
+              const uri = resolve(entry.uri);
+              return uri ? [{ ...entry, uri }] : [];
+            });
+          values = rebase(values);
+          notebookTabs = rebase(notebookTabs);
+          if (activeUri) {
+            const previous = activeUri;
+            activeUri = resolve(activeUri);
+            if (activeTabKey === previous) activeTabKey = activeUri;
+          }
+          for (const from of relocatedResources.keys())
+            if (!reported.has(from)) relocatedResources.delete(from);
+        }
         const old = activeEditor;
         const snapshots = values.map((value) => ({
           value,
@@ -4239,6 +4406,7 @@ module.exports = function installRuntime(api, host) {
           })),
           ...notebookTabs.map((tab) => ({
             ...tab,
+            inputUri: tab.uri,
             isDirty: notebookDocuments.get(tab.uri)?.isDirty ?? false,
             input: () =>
               new api.TabInputNotebook(Uri.parse(tab.uri), tab.notebookType),

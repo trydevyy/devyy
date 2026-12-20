@@ -2650,7 +2650,10 @@ export default function App() {
       }
       case "showNotebook": {
         const notebook = p.notebook as NotebookPreview;
-        const key = "devyy:notebook:" + notebook.uri;
+        const existing = tabsRef.current.find(
+          (tab) => tab.notebook?.uri === notebook.uri && !tab.notebook.offline,
+        );
+        const key = existing?.path ?? "devyy:notebook:" + notebook.uri;
         const options = p.options as
           { preserveFocus?: boolean; viewColumn?: number } | undefined;
         const previous = activeRef.current;
@@ -2658,7 +2661,6 @@ export default function App() {
           (options?.viewColumn === 2 || options?.viewColumn === -2) &&
           previous !== key &&
           tabsRef.current.some((tab) => tab.path === previous);
-        const existing = tabsRef.current.find((tab) => tab.path === key);
         if (!existing) {
           tabsRef.current = [
             ...tabsRef.current,
@@ -2681,6 +2683,130 @@ export default function App() {
         await afterWorkspacePaint();
         await publishExtensionTabsNow();
         return { key, viewColumn: beside ? 2 : 1 };
+      }
+      case "workspaceResourceOperation": {
+        const root = wsRef.current.root;
+        const changes = p.changes as { from: string; to?: string }[];
+        const sources = changes.flatMap(({ from, to }) => {
+          const path = pathFor(from);
+          const tab = tabsRef.current.find((item) => item.path === path);
+          return tab ? [{ tab, to }] : [];
+        });
+        const moving = new Set(sources.map(({ tab }) => tab.path));
+        const destinations = new Map(
+          sources.flatMap(({ tab, to }) =>
+            to
+              ? [
+                  [
+                    tab.path,
+                    tab.notebook ? tab.path : (pathFromUri(to, root) ?? to),
+                  ] as const,
+                ]
+              : [],
+          ),
+        );
+        if (
+          tabsRef.current.some(
+            ({ path }) =>
+              !moving.has(path) && [...destinations.values()].includes(path),
+          )
+        )
+          return false;
+        const dirtyDeletes = sources.filter(
+          ({ tab, to }) => !to && tabIsDirty(tab),
+        );
+        if (
+          dirtyDeletes.length &&
+          !(await ask(
+            "The extension's workspace edit will delete files with unsaved changes.",
+            {
+              title: "Discard changes and delete files?",
+              confirmLabel: "Discard and delete",
+              danger: true,
+            },
+          ))
+        )
+          return false;
+        for (const { tab } of sources) {
+          const saving = saveQueue.current.get(tab.path);
+          if (saving && !(await saving)) return false;
+          const structure = notebookStructureEdits.current.get(tab.path);
+          if (structure) await structure;
+          if (tab.notebook) await flushNotebookEdits(tab);
+        }
+        if (
+          root !== wsRef.current.root ||
+          sources.some(({ tab, to }) => {
+            const current = tabsRef.current.find(
+              (item) => item.path === tab.path,
+            );
+            return (
+              !current ||
+              (!to &&
+                (current.content !== tab.content ||
+                  current.notebook?.cells !== tab.notebook?.cells))
+            );
+          })
+        )
+          return false;
+        const applied = await hostRequest<unknown[]>("fileOperations", {
+          files: [p.operation],
+          reportApplied: true,
+          relocate: true,
+          expectedChanges: changes,
+        });
+        if (!applied.length || root !== wsRef.current.root) return applied;
+        for (const { tab, to } of sources) {
+          if (!to) await closeTab(tab.path, true, true);
+          else if (!tab.notebook && !tab.extensionUri)
+            void closeDocument(tab.path).catch(() => {});
+        }
+        const newUri = new Map(
+          sources.flatMap(({ tab, to }) => (to ? [[tab.path, to]] : [])),
+        );
+        const replace = (path: string) => destinations.get(path) ?? path;
+        tabsRef.current = tabsRef.current.map((tab) => {
+          const uri = newUri.get(tab.path);
+          if (!uri) return tab;
+          if (tab.notebook)
+            return {
+              ...tab,
+              notebook: {
+                ...tab.notebook,
+                uri,
+                label: filename(decodeURIComponent(new URL(uri).pathname)),
+              },
+            };
+          const path = replace(tab.path);
+          return { ...tab, path, extensionUri: path === uri ? uri : undefined };
+        });
+        setTabs(tabsRef.current);
+        if (replace(activeRef.current) !== activeRef.current) {
+          activeRef.current = replace(activeRef.current);
+          setActive(activeRef.current);
+        }
+        setFileSplits((groups) =>
+          groups.map(([a, b]) => [replace(a), replace(b)]),
+        );
+        setMarkdownModes((modes) =>
+          Object.fromEntries(
+            Object.entries(modes).map(([path, value]) => [
+              replace(path),
+              value,
+            ]),
+          ),
+        );
+        setBreakpoints((lines) =>
+          Object.fromEntries(
+            Object.entries(lines).map(([path, value]) => [
+              replace(path),
+              value,
+            ]),
+          ),
+        );
+        publishExtensionState.current();
+        if (root !== "demo") void refresh(true);
+        return applied;
       }
       case "applyEdit": {
         const root = wsRef.current.root;
@@ -3503,12 +3629,17 @@ export default function App() {
     }
     return true;
   }
-  async function closeTab(path: string, disposeWebview = true) {
+  async function closeTab(
+    path: string,
+    disposeWebview = true,
+    discardChanges = false,
+  ) {
     const structure = notebookStructureEdits.current.get(path);
     if (structure) await structure;
     const target = tabsRef.current.find((t) => t.path === path);
     if (
       target &&
+      !discardChanges &&
       tabIsDirty(target) &&
       !(await ask("Your unsaved changes will be discarded.", {
         title: `Close “${tabTitle(target)}”?`,

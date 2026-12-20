@@ -25,6 +25,7 @@
 - Extensions can combine notebook structure changes, cell source edits, and ordinary text edits in one workspace edit. Invalid ranges and stale editor buffers are rejected before changes are applied.
 - Notebook workspace edits can also create, rename, or delete separate files. A file operation failure stops the remaining operations and leaves the notebook and text buffers unchanged.
 - Workspace edits can create a resource and then edit it, or rename a closed resource and edit it at the destination. This includes text edits and notebook structure changes.
+- Workspace edits can rename or delete live text and notebook documents. Renames carry unsaved contents to the destination, and deletions ask before discarding unsaved changes.
 
 ## v0.5.0 (2026-12-20)
 
