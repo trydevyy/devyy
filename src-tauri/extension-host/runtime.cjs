@@ -133,6 +133,9 @@ module.exports = function installRuntime(api, host) {
   function range(value) {
     return new Range(position(value.start), position(value.end));
   }
+  function documentKey(uri) {
+    return Uri.parse(uri).toString();
+  }
   function updateDocument(value, reason = "change") {
     const uri = Uri.parse(value.uri),
       key = uri.toString();
@@ -2830,7 +2833,7 @@ module.exports = function installRuntime(api, host) {
       async saveVirtualDocument({ uri, text }) {
         const parsed = Uri.parse(uri);
         await api.workspace.fs.writeFile(parsed, Buffer.from(text));
-        const doc = documents.get(uri);
+        const doc = documents.get(parsed.toString());
         if (doc)
           updateDocument(
             { uri, text, isDirty: false, languageId: doc.languageId },
@@ -2840,7 +2843,7 @@ module.exports = function installRuntime(api, host) {
       },
       async fileOperations({ files = [] }) {
         for (const op of files) {
-          const revive = (u) => Uri.parse(u.external || u);
+          const revive = (u) => Uri.revive(u);
           if (op.kind === "create") {
             const u = revive(op.uri);
             const overwrite = op.options?.overwrite === true;
@@ -2889,11 +2892,12 @@ module.exports = function installRuntime(api, host) {
         focused: focus,
       }) {
         const old = activeEditor;
-        const open = new Set();
-        for (const value of values) {
-          open.add(value.uri);
-          updateDocument(value, value.reason);
-        }
+        const snapshots = values.map((value) => ({
+          value,
+          doc: updateDocument(value, value.reason),
+        }));
+        const open = new Set(snapshots.map(({ doc }) => doc.uri.toString()));
+        const activeKey = activeUri ? documentKey(activeUri) : undefined;
         for (const [uri, doc] of documents)
           if (managedUris.has(uri) && !open.has(uri)) {
             doc.isClosed = true;
@@ -2903,11 +2907,17 @@ module.exports = function installRuntime(api, host) {
           }
         managedUris = open;
         const previous = editors;
-        editors = values
-          .filter((v) => v.visible !== false)
-          .map((v) => makeEditor(documents.get(v.uri), v));
+        const previousEditorState = new Map(
+          previous.map((editor) => [
+            editor,
+            { options: editor.options, viewColumn: editor.viewColumn },
+          ]),
+        );
+        editors = snapshots
+          .filter(({ value }) => value.visible !== false)
+          .map(({ doc, value }) => makeEditor(doc, value));
         activeEditor = editors.find(
-          (e) => e.document.uri.toString() === activeUri,
+          (e) => e.document.uri.toString() === activeKey,
         );
         if (selections && activeEditor) {
           activeEditor._selections = selections.map(
@@ -2926,6 +2936,26 @@ module.exports = function installRuntime(api, host) {
           editors.map((e) => e.document.uri.toString()).join()
         )
           event("window.onDidChangeVisibleTextEditors").fire(editors);
+        for (const editor of editors) {
+          const before = previousEditorState.get(editor);
+          if (!before) continue;
+          if (
+            Object.keys(before.options).length !==
+              Object.keys(editor.options).length ||
+            Object.entries(editor.options).some(
+              ([key, value]) => before.options[key] !== value,
+            )
+          )
+            event("window.onDidChangeTextEditorOptions").fire({
+              textEditor: editor,
+              options: editor.options,
+            });
+          if (before.viewColumn !== editor.viewColumn)
+            event("window.onDidChangeTextEditorViewColumn").fire({
+              textEditor: editor,
+              viewColumn: editor.viewColumn,
+            });
+        }
         if (themeKind && theme.kind !== themeKind) {
           theme = { kind: themeKind };
           event("window.onDidChangeActiveColorTheme").fire(theme);
@@ -2938,11 +2968,11 @@ module.exports = function installRuntime(api, host) {
           });
         }
         const oldTabs = tabGroup.tabs;
-        tabGroup.tabs = values.map((value) => ({
-          input: new api.TabInputText(documents.get(value.uri).uri),
-          label: path.basename(documents.get(value.uri).fileName),
-          isActive: value.uri === activeUri,
-          isDirty: documents.get(value.uri).isDirty,
+        tabGroup.tabs = snapshots.map(({ doc }) => ({
+          input: new api.TabInputText(doc.uri),
+          label: path.basename(doc.fileName),
+          isActive: doc.uri.toString() === activeKey,
+          isDirty: doc.isDirty,
           isPinned: true,
           isPreview: false,
           group: tabGroup,
@@ -2967,7 +2997,7 @@ module.exports = function installRuntime(api, host) {
       },
       editorViewport({ editors: updates = [] }) {
         for (const { uri, visibleRanges } of updates) {
-          const editor = editorModels.get(uri);
+          const editor = editorModels.get(documentKey(uri));
           if (!editor || !editors.includes(editor)) continue;
           const next = visibleRanges.map(range);
           if (
@@ -2986,7 +3016,7 @@ module.exports = function installRuntime(api, host) {
         return null;
       },
       async documentSaved({ uri, text }) {
-        const doc = documents.get(uri);
+        const doc = documents.get(documentKey(uri));
         if (doc)
           updateDocument(
             { uri, text, isDirty: false, languageId: doc.languageId },
@@ -3048,7 +3078,7 @@ module.exports = function installRuntime(api, host) {
         );
       },
       async languageFeature({ method, uri, position: pos, range: r, context }) {
-        const doc = documents.get(uri);
+        const doc = documents.get(documentKey(uri));
         if (!doc) return [];
         const result = [];
         for (const entry of languageProviders.values()) {

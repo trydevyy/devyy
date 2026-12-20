@@ -221,6 +221,7 @@ test("virtual documents refresh read-only content and writable providers keep la
                   languageId: string;
                   visible: boolean;
                   viewColumn: number;
+                  options: { tabSize: number; insertSpaces: boolean };
                 }[];
               };
             }[];
@@ -230,11 +231,13 @@ test("virtual documents refresh read-only content and writable providers keep la
           .filter((call) => call.method === "editorState")
           .at(-1)
           ?.params.documents?.map(
-            ({ uri, languageId, visible, viewColumn }) => ({
+            ({ uri, languageId, visible, viewColumn, options }) => ({
               uri,
               languageId,
               visible,
               viewColumn,
+              tabSize: options?.tabSize,
+              insertSpaces: options?.insertSpaces,
             }),
           );
       }),
@@ -245,12 +248,16 @@ test("virtual documents refresh read-only content and writable providers keep la
         languageId: "markdown",
         visible: true,
         viewColumn: 1,
+        tabSize: 4,
+        insertSpaces: true,
       },
       {
         uri: "memory:/scratch",
         languageId: "typescript",
         visible: true,
         viewColumn: 2,
+        tabSize: 4,
+        insertSpaces: true,
       },
     ]);
   await request(page, "setSelections", {

@@ -1431,6 +1431,81 @@ test("extensions can subclass Uri and round-trip non-HTTP URI components", async
   );
 });
 
+test("Windows document URIs share editor state, options, viewport and language events", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "editor-events",
+    { activationEvents: ["*"] },
+    `
+    const v = require('vscode');
+    let original;
+    const events = [];
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(
+        v.window.onDidChangeTextEditorOptions(({ textEditor, options }) =>
+          events.push(['options', textEditor === original, options.tabSize])),
+        v.window.onDidChangeTextEditorViewColumn(({ textEditor, viewColumn }) =>
+          events.push(['column', textEditor === original, viewColumn])),
+        v.window.onDidChangeTextEditorVisibleRanges(({ textEditor, visibleRanges }) =>
+          events.push(['viewport', textEditor === original, visibleRanges[0].end.character])),
+        v.workspace.onDidSaveTextDocument(doc => events.push(['save', doc === original.document])),
+        v.languages.registerHoverProvider('typescript', { provideHover: () => new v.Hover('Windows document') }),
+        v.commands.registerCommand('editor.capture', () => {
+          original = v.window.activeTextEditor;
+          return [original.document.getText(), original.options.tabSize, original.viewColumn];
+        }),
+        v.commands.registerCommand('editor.events', () => events),
+      );
+    };
+    `,
+  );
+  const statuses = await f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(statuses[0].status, "active", statuses[0].error);
+  const uri = "file:///C:/project/file%20name.ts";
+  const doc = { uri, text: "hello", languageId: "typescript" };
+  await f.request("editorState", {
+    documents: [{ ...doc, options: { tabSize: 4 }, viewColumn: 1 }],
+    activeUri: uri,
+  });
+  assert.deepEqual(await f.request("command", { id: "editor.capture" }), [
+    "hello",
+    4,
+    1,
+  ]);
+  const moved = {
+    documents: [{ ...doc, options: { tabSize: 2 }, viewColumn: 2 }],
+    activeUri: "file:///c%3A/project/file%20name.ts",
+  };
+  await f.request("editorState", moved);
+  await f.request("editorState", moved);
+  await f.request("editorViewport", {
+    editors: [
+      {
+        uri,
+        visibleRanges: [
+          { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+        ],
+      },
+    ],
+  });
+  await f.request("documentSaved", { uri, text: "hello" });
+  const hover = await f.request("languageFeature", {
+    method: "provideHover",
+    uri,
+    position: { line: 0, character: 0 },
+  });
+  assert.equal(hover[0].contents, "Windows document");
+  assert.deepEqual(await f.request("command", { id: "editor.events" }), [
+    ["options", true, 2],
+    ["column", true, 2],
+    ["viewport", true, 3],
+    ["save", true],
+  ]);
+});
+
 test("extensions can read and inspect nested configuration during activation", async (t) => {
   const f = await fixture(t);
   const ext = await f.extension(

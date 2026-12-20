@@ -2094,6 +2094,17 @@ export default function App() {
     }
     const current = managedTabs.find((tab) => tab.path === activeRef.current);
     const view = views.current.get(activeRef.current);
+    const options = {
+      tabSize: settings.tabSize,
+      indentSize: settings.tabSize,
+      insertSpaces: true,
+      cursorStyle: { line: 1, block: 2, underline: 3 }[settings.cursorStyle],
+      lineNumbers: settings.lineNumbers
+        ? settings.relativeLineNumbers
+          ? 2
+          : 1
+        : 0,
+    };
     const position = (value: number) => {
       const line = view!.state.doc.lineAt(value);
       return { line: line.number - 1, character: value - line.from };
@@ -2108,6 +2119,7 @@ export default function App() {
           languageId: tab.languageId ?? language(tab.path),
           isDirty: tab.saved !== tab.content,
           visible,
+          options,
           viewColumn: fileSplit?.[1] === tab.path ? 2 : 1,
           selections: editor?.state.selection.ranges.map((range) => ({
             anchor: toPosition(editor, range.anchor),
@@ -2130,7 +2142,18 @@ export default function App() {
   };
   useEffect(() => {
     publishExtensionState.current();
-  }, [tabs, active, settings.theme, fileSplit, diffActive, markdownModes]);
+  }, [
+    tabs,
+    active,
+    settings.theme,
+    settings.tabSize,
+    settings.cursorStyle,
+    settings.lineNumbers,
+    settings.relativeLineNumbers,
+    fileSplit,
+    diffActive,
+    markdownModes,
+  ]);
   useEffect(() => {
     let viewportTimer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
