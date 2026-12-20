@@ -18,6 +18,7 @@ import ModalBackdrop from "./components/ui/ModalBackdrop";
 import { ModalSurface, MotionModalSection } from "./components/ui/ModalSurface";
 import { useDialogMotion } from "./lib/motion";
 import { readClipboardText, writeClipboardText } from "./lib/clipboard";
+import { requestId } from "./lib/requestId";
 import {
   DesktopMenuBar,
   NativeWindowControls,
@@ -116,6 +117,7 @@ import SourceControl from "./components/SourceControl";
 import type { Comparison } from "./components/DiffEditor";
 const GitGraph = lazy(() => import("./components/GitGraph"));
 const DiffEditor = lazy(() => import("./components/DiffEditor"));
+const NotebookEditor = lazy(() => import("./components/NotebookEditor"));
 import Editor, {
   editorSelectionKind,
   offset,
@@ -215,6 +217,7 @@ import {
   type Settings,
   type Tab,
   type NotebookPreview,
+  type NotebookCellPreview,
   type Workspace,
 } from "./lib/types";
 import {
@@ -301,6 +304,18 @@ function whenWorkspaceIdle(work: () => void) {
 function tabPath(tab: { path: string }) {
   return tab.path;
 }
+function tabIsDirty(tab: Tab) {
+  return (
+    tab.notebook?.dirty ||
+    tab.content !== tab.saved ||
+    tab.modified === "devyy:new"
+  );
+}
+
+type NotebookEdits = {
+  pending: Map<number, string>;
+  sending?: Promise<void>;
+};
 
 function comparisonTab(document: Comparison) {
   const key =
@@ -745,9 +760,7 @@ export default function App() {
     updateHandoff.current = true;
     let unlisten: (() => void) | undefined;
     const hasUnsavedFiles = () =>
-      tabsRef.current.some(
-        (tab) => tab.content !== tab.saved || tab.modified === "devyy:new",
-      ) || saveQueue.current.size > 0;
+      tabsRef.current.some(tabIsDirty) || saveQueue.current.size > 0;
     try {
       if (hasUnsavedFiles()) {
         showToast.error("Save your files before updating Devyy.");
@@ -802,6 +815,7 @@ export default function App() {
     wsRef = useRef(workspace),
     activeRef = useRef(active),
     saveQueue = useRef(new Map<string, Promise<boolean>>());
+  const notebookEdits = useRef(new Map<string, NotebookEdits>());
   tabsRef.current = tabs;
   wsRef.current = workspace;
   activeRef.current = active;
@@ -809,12 +823,7 @@ export default function App() {
   // The dirty set is shared with the file tree. Recreating it on every render
   // would make the tree re-render for changes it does not care about.
   const dirty = useMemo(
-    () =>
-      new Set(
-        tabs
-          .filter((t) => t.content !== t.saved || t.modified === "devyy:new")
-          .map((t) => t.path),
-      ),
+    () => new Set(tabs.filter(tabIsDirty).map((t) => t.path)),
     [tabs],
   );
   const busyRef = useRef(false);
@@ -2086,6 +2095,42 @@ export default function App() {
         );
         if (target) void closeTab(target.path, false);
       }
+      if (message.event === "notebookState") {
+        const { uri, session, index, dirty, runnable, outputs, running } =
+          payload as Partial<
+            NotebookPreview & Pick<NotebookCellPreview, "outputs" | "running">
+          > & { index?: number };
+        const tab = tabsRef.current.find(
+          (item) =>
+            item.notebook?.uri === uri &&
+            item.notebook?.session === session &&
+            !item.notebook?.offline,
+        );
+        if (tab?.notebook) {
+          const lane = notebookEdits.current.get(tab.path);
+          const canMarkClean = !lane?.sending && !lane?.pending.size;
+          updateNotebookTab(tab.path, {
+            ...tab.notebook,
+            dirty:
+              dirty === false && !canMarkClean
+                ? tab.notebook.dirty
+                : (dirty ?? tab.notebook.dirty),
+            runnable: runnable ?? tab.notebook.runnable,
+            cells:
+              typeof index === "number"
+                ? tab.notebook.cells.map((cell, cellIndex) =>
+                    cellIndex === index
+                      ? {
+                          ...cell,
+                          outputs: outputs ?? cell.outputs,
+                          running: running ?? cell.running,
+                        }
+                      : cell,
+                  )
+                : tab.notebook.cells,
+          });
+        }
+      }
       if (message.event === "hostError")
         log(`Extension host: ${payload.error}`, "Extension Host", "error");
       if (message.event === "openFile" && typeof payload.uri === "string") {
@@ -2094,13 +2139,47 @@ export default function App() {
       }
     };
     const reset = () => {
-      const remaining = tabsRef.current.filter(
-        (tab) => !tab.webviewId && !tab.notebook,
-      );
+      notebookEdits.current.clear();
+      const activePath = activeRef.current;
+      let nextPath = activePath;
+      const remaining = tabsRef.current.flatMap((tab) => {
+        if (tab.webviewId) return [];
+        if (!tab.notebook || tab.notebook.offline) return [tab];
+        if (!tab.notebook.dirty) return [];
+        const path = "devyy:notebook-draft:" + requestId();
+        if (activePath === tab.path) nextPath = path;
+        return [
+          {
+            ...tab,
+            path,
+            notebook: {
+              ...tab.notebook,
+              offline: true,
+              runnable: false,
+              canSave: false,
+              label: tab.notebook.label + " (unsaved draft)",
+            },
+          },
+        ];
+      });
       tabsRef.current = remaining;
       setTabs(remaining);
-      if (/^devyy:(webview|notebook):/.test(activeRef.current))
-        setActive(remaining.at(-1)?.path ?? "");
+      const retained = new Set(remaining.map(({ path }) => path));
+      setFileSplits((groups) =>
+        groups.filter(
+          ([left, right]) => retained.has(left) && retained.has(right),
+        ),
+      );
+      if (
+        nextPath !== activePath ||
+        /^devyy:(webview|notebook):/.test(activePath)
+      ) {
+        const selected = remaining.some((tab) => tab.path === nextPath)
+          ? nextPath
+          : (remaining.at(-1)?.path ?? "");
+        setActive(selected);
+        activeRef.current = selected;
+      }
       clearQueuedProblems((_path, collection) => !!collection);
       setProblems((old) => old.filter((problem) => !problem.collection));
       if (comparisonRef.current?.source === "extension") {
@@ -2179,7 +2258,7 @@ export default function App() {
         tab.webviewInput ? [{ ...tab.webviewInput, key: tab.path, order }] : [],
       ),
       notebookTabs: tabsRef.current.flatMap((tab, order) =>
-        tab.notebook
+        tab.notebook && !tab.notebook.offline
           ? [
               {
                 uri: tab.notebook.uri,
@@ -2190,6 +2269,7 @@ export default function App() {
                 column: secondaryTabs.has(tab.path) ? 2 : 1,
                 visible: isVisible(tab),
                 viewColumn: fileSplit?.[1] === tab.path ? 2 : 1,
+                isDirty: !!tab.notebook.dirty,
               },
             ]
           : [],
@@ -2268,8 +2348,11 @@ export default function App() {
   async function extensionWorkbenchRequest(request: WorkbenchRequest) {
     const p = request.params;
     const pathFor = (uri: string) =>
-      tabsRef.current.find((tab) => tab.extensionUri === uri)?.path ??
-      pathFromUri(uri, wsRef.current.root);
+      tabsRef.current.find(
+        (tab) =>
+          tab.extensionUri === uri ||
+          (tab.notebook?.uri === uri && !tab.notebook.offline),
+      )?.path ?? pathFromUri(uri, wsRef.current.root);
     switch (request.method) {
       case "executeBuiltin": {
         const id = String(p.command);
@@ -3069,6 +3152,26 @@ export default function App() {
     const operation = (async () => {
       if (previous) await previous;
       let target = tabsRef.current.find((t) => t.path === path);
+      if (target?.notebook) {
+        if (!target.notebook.dirty) return true;
+        try {
+          await flushNotebookEdits(target);
+          if (!target.notebook.canSave) {
+            notify("This notebook cannot be saved to its current location.");
+            return false;
+          }
+          const { uri, session } = target.notebook;
+          const saved = await hostRequest<boolean>("notebookSave", {
+            uri,
+            session,
+          });
+          if (saved) void refreshGit();
+          return saved;
+        } catch (error) {
+          notify(error);
+          return false;
+        }
+      }
       if (
         !target ||
         (target.saved === target.content && target.modified !== "devyy:new")
@@ -3147,6 +3250,70 @@ export default function App() {
       saveQueue.current.delete(path);
     return result;
   }
+  function updateNotebookTab(path: string, notebook: NotebookPreview) {
+    tabsRef.current = tabsRef.current.map((tab) =>
+      tab.path === path ? { ...tab, notebook } : tab,
+    );
+    setTabs(tabsRef.current);
+  }
+  function flushNotebookEdits(tab: Tab): Promise<void> {
+    const lane = notebookEdits.current.get(tab.path);
+    if (!lane || !tab.notebook) return Promise.resolve();
+    if (lane.sending) return lane.sending;
+    const { uri, session } = tab.notebook;
+    lane.sending = (async () => {
+      while (
+        lane.pending.size &&
+        notebookEdits.current.get(tab.path) === lane
+      ) {
+        const pending = new Map(lane.pending);
+        lane.pending.clear();
+        try {
+          await hostRequest("notebookEdit", {
+            uri,
+            session,
+            cells: [...pending].map(([index, text]) => ({ index, text })),
+          });
+        } catch (error) {
+          for (const [index, text] of pending)
+            if (!lane.pending.has(index)) lane.pending.set(index, text);
+          throw error;
+        }
+      }
+    })().finally(() => {
+      lane.sending = undefined;
+      if (!lane.pending.size && notebookEdits.current.get(tab.path) === lane)
+        notebookEdits.current.delete(tab.path);
+    });
+    return lane.sending;
+  }
+  function editNotebookCell(path: string, index: number, text: string) {
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (!tab?.notebook || tab.notebook.cells[index]?.text === text) return;
+    updateNotebookTab(path, {
+      ...tab.notebook,
+      dirty: true,
+      cells: tab.notebook.cells.map((cell, i) =>
+        i === index ? { ...cell, text } : cell,
+      ),
+    });
+    if (tab.notebook.offline) return;
+    let lane = notebookEdits.current.get(path);
+    if (!lane) notebookEdits.current.set(path, (lane = { pending: new Map() }));
+    lane.pending.set(index, text);
+    if (!lane.sending) void flushNotebookEdits(tab).catch(notify);
+  }
+  async function runNotebookCell(path: string, index: number) {
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (!tab?.notebook) return;
+    try {
+      await flushNotebookEdits(tab);
+      const { uri, session } = tab.notebook;
+      await hostRequest("notebookRun", { uri, session, index });
+    } catch (error) {
+      notify(error);
+    }
+  }
   async function saveAll() {
     for (const target of tabsRef.current) {
       if (!(await save(target.path))) return false;
@@ -3157,14 +3324,15 @@ export default function App() {
     const target = tabsRef.current.find((t) => t.path === path);
     if (
       target &&
-      (target.content !== target.saved || target.modified === "devyy:new") &&
+      tabIsDirty(target) &&
       !(await ask("Your unsaved changes will be discarded.", {
-        title: `Close “${filename(path)}”?`,
+        title: `Close “${tabTitle(target)}”?`,
         confirmLabel: "Discard changes",
         danger: true,
       }))
     )
       return false;
+    notebookEdits.current.delete(path);
     const remaining = tabsRef.current.filter((t) => t.path !== path);
     setTabs(remaining);
     tabsRef.current = remaining;
@@ -3553,7 +3721,11 @@ export default function App() {
     if (!settings.autoSave) return;
     const id = setTimeout(() => {
       for (const target of tabsRef.current)
-        if (target.content !== target.saved || target.modified === "devyy:new")
+        if (
+          target.notebook
+            ? target.notebook.dirty && target.notebook.canSave
+            : tabIsDirty(target)
+        )
           void save(target.path, 2);
     }, settings.autoSaveDelay);
     return () => clearTimeout(id);
@@ -3647,12 +3819,7 @@ export default function App() {
   useEffect(() => {
     let confirmingClose = false;
     const before = (e: BeforeUnloadEvent) => {
-      if (
-        !native &&
-        tabsRef.current.some(
-          (t) => t.content !== t.saved || t.modified === "devyy:new",
-        )
-      ) {
+      if (!native && tabsRef.current.some(tabIsDirty)) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -3663,12 +3830,7 @@ export default function App() {
     if (native)
       void getCurrentWindow()
         .onCloseRequested(async (e) => {
-          if (
-            !tabsRef.current.some(
-              (t) => t.content !== t.saved || t.modified === "devyy:new",
-            )
-          )
-            return;
+          if (!tabsRef.current.some(tabIsDirty)) return;
           e.preventDefault();
           if (confirmingClose) return;
           confirmingClose = true;
@@ -4033,12 +4195,7 @@ export default function App() {
     }
   }
   async function syncGit(direction: "pull" | "push") {
-    if (
-      direction === "pull" &&
-      tabsRef.current.some(
-        (tab) => tab.content !== tab.saved || tab.modified === "devyy:new",
-      )
-    ) {
+    if (direction === "pull" && tabsRef.current.some(tabIsDirty)) {
       notify("Save or close unsaved files before pulling changes.");
       return;
     }
@@ -4077,12 +4234,7 @@ export default function App() {
     branch: string,
     name?: string,
   ) {
-    if (
-      action === "merge" &&
-      tabsRef.current.some(
-        (tab) => tab.content !== tab.saved || tab.modified === "devyy:new",
-      )
-    ) {
+    if (action === "merge" && tabsRef.current.some(tabIsDirty)) {
       notify("Save or close your unsaved files before updating the branch.");
       return;
     }
@@ -4117,12 +4269,7 @@ export default function App() {
     path?: string,
     url?: string,
   ) {
-    if (
-      action === "update" &&
-      tabsRef.current.some(
-        (tab) => tab.content !== tab.saved || tab.modified === "devyy:new",
-      )
-    ) {
+    if (action === "update" && tabsRef.current.some(tabIsDirty)) {
       notify("Save or close your unsaved files before updating submodules.");
       return false;
     }
@@ -4284,11 +4431,7 @@ export default function App() {
     create = false,
     startPoint?: string,
   ) {
-    if (
-      tabsRef.current.some(
-        (tab) => tab.content !== tab.saved || tab.modified === "devyy:new",
-      )
-    ) {
+    if (tabsRef.current.some(tabIsDirty)) {
       notify("Save or close your unsaved files before switching branches.");
       return;
     }
@@ -5390,7 +5533,7 @@ export default function App() {
                 <span>1 / 2</span>
               </span>
             )}
-          {(t.content !== t.saved || t.modified === "devyy:new") && (
+          {tabIsDirty(t) && (
             <span className="unsaved-indicator" aria-label="Unsaved changes">
               *
             </span>
@@ -5497,15 +5640,13 @@ export default function App() {
             </section>
           </div>
         ) : t.notebook ? (
-          <section className="notebook-preview" aria-label="Notebook preview">
-            {t.notebook.cells.length === 0 && <p>No cells</p>}
-            {t.notebook.cells.map(({ kind, languageId, text }, index) => (
-              <section key={index} aria-label={`Cell ${index + 1}`}>
-                <header>{kind === 1 ? "Markdown" : languageId}</header>
-                <pre>{text}</pre>
-              </section>
-            ))}
-          </section>
+          <Suspense fallback={<Skeleton label="Opening notebook" />}>
+            <NotebookEditor
+              notebook={t.notebook}
+              onEdit={(index, text) => editNotebookCell(t.path, index, text)}
+              onRun={(index) => void runNotebookCell(t.path, index)}
+            />
+          </Suspense>
         ) : t.webviewId ? (
           <ExtensionWebviews
             placement="editor"

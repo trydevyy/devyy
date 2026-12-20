@@ -173,6 +173,39 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               hostEvent("webviewClosed", { id: params.id });
               return null;
             }
+            if (method === "notebookEdit") {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              return true;
+            }
+            if (method === "notebookRun") {
+              const { uri, session, index } = params;
+              hostEvent("notebookState", {
+                uri,
+                session,
+                index,
+                dirty: true,
+                running: false,
+                outputs: [
+                  {
+                    mime: "text/html",
+                    value:
+                      "<table><tr><td>Rendered cell</td></tr></table><script>window.notebookScriptRan = true</script>",
+                  },
+                  { mime: "text/markdown", value: "**Markdown result**" },
+                  { mime: "application/json", value: '{"ok":true}' },
+                  {
+                    mime: "image/png",
+                    value:
+                      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=",
+                  },
+                ],
+              });
+              return true;
+            }
+            if (method === "notebookSave") {
+              hostEvent("notebookState", { ...params, dirty: false });
+              return true;
+            }
           }
           return null;
         },
@@ -529,12 +562,15 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
     uri: "file:///sample.cells",
     label: "sample.cells",
     notebookType: "fixture.cells",
+    session: 11,
+    canSave: true,
+    runnable: true,
     cells: [{ kind: 2, languageId: "python", text: "print('notebook')" }],
   };
   await workbenchRequest("showNotebook", { notebook });
-  await expect(
-    page.getByRole("region", { name: "Notebook preview" }),
-  ).toContainText("print('notebook')");
+  const notebookEditor = page.getByRole("region", { name: "Notebook editor" });
+  const source = notebookEditor.getByRole("textbox", { name: "Cell 1 source" });
+  await expect(source).toHaveValue("print('notebook')");
   const notebookKey = "devyy:notebook:" + notebook.uri;
   await expect.poll(latestEditorState).toMatchObject({
     activeTabKey: notebookKey,
@@ -545,6 +581,55 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
         notebookType: notebook.notebookType,
       },
     ],
+  });
+  await source.fill("print('edited')");
+  await notebookEditor.getByRole("button", { name: "Run cell" }).click();
+  await expect(
+    notebookEditor.getByRole("cell", { name: "Rendered cell" }),
+  ).toBeVisible();
+  await expect(notebookEditor.locator("strong")).toHaveText("Markdown result");
+  await expect(
+    notebookEditor.getByText('"ok": true', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    notebookEditor.getByRole("img", { name: "Cell output" }),
+  ).toHaveAttribute("src", /^data:image\/png/);
+  await expect(notebookEditor.locator("script")).toHaveCount(0);
+  expect(await page.evaluate(() => "notebookScriptRan" in window)).toBe(false);
+  await source.press(`${mod}+s`);
+  const operations = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          runtimeRequests: {
+            method: string;
+            params: Record<string, unknown>;
+          }[];
+        }
+      ).runtimeRequests.filter(({ method }) =>
+        ["notebookEdit", "notebookRun", "notebookSave"].includes(method),
+      ),
+    );
+  await expect.poll(operations).toEqual([
+    {
+      method: "notebookEdit",
+      params: {
+        uri: notebook.uri,
+        session: notebook.session,
+        cells: [{ index: 0, text: "print('edited')" }],
+      },
+    },
+    {
+      method: "notebookRun",
+      params: { uri: notebook.uri, session: notebook.session, index: 0 },
+    },
+    {
+      method: "notebookSave",
+      params: { uri: notebook.uri, session: notebook.session },
+    },
+  ]);
+  await expect.poll(latestEditorState).toMatchObject({
+    notebookTabs: [{ key: notebookKey, isDirty: false }],
   });
   const modified = "file:///modified.cells";
   await workbenchRequest("diff", {
@@ -573,6 +658,20 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   );
   await workbenchRequest("closeTabs", { tabs: [notebookKey] });
   await expect(page.getByRole("tab", { name: "sample.cells" })).toHaveCount(0);
+  await workbenchRequest("showNotebook", {
+    notebook: { ...notebook, session: 12 },
+  });
+  await source.fill("unsaved cell draft");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("devyy-extension-host-reset")),
+  );
+  await expect(
+    page.getByRole("tab", { name: "sample.cells (unsaved draft)" }),
+  ).toBeVisible();
+  await expect(source).toHaveValue("unsaved cell draft");
+  await expect(
+    notebookEditor.getByRole("button", { name: "Run cell" }),
+  ).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 test("chrome suppresses selection and overscroll while documents, output and controls remain usable", async ({

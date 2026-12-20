@@ -27,9 +27,21 @@ export interface Workspace {
 }
 export interface NotebookPreview {
   uri: string;
+  session?: number;
   notebookType: string;
   label: string;
-  cells: { kind: number; languageId: string; text: string }[];
+  dirty?: boolean;
+  canSave?: boolean;
+  runnable?: boolean;
+  offline?: boolean;
+  cells: NotebookCellPreview[];
+}
+export interface NotebookCellPreview {
+  kind: number;
+  languageId: string;
+  text: string;
+  running?: boolean;
+  outputs?: { mime: string; value: string }[];
 }
 export interface Tab {
   path: string;

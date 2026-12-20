@@ -130,6 +130,7 @@ module.exports = function installRuntime(api, host) {
   const watcherDisposables = new Set();
   const editorModels = new Map();
   const notebookDocuments = new Map();
+  const notebookState = new WeakMap();
   const openingNotebooks = new Map();
   const notebookEditors = new Map();
   let reportedNotebookTabs = new Set();
@@ -661,6 +662,7 @@ module.exports = function installRuntime(api, host) {
       (uri.path.endsWith(".ipynb") ? "jupyter-notebook" : undefined);
     if (!notebookType) throw new Error(`No notebook type for ${uri}`);
     const opening = (async () => {
+      let diskBytes;
       if (!data && uri.scheme !== "untitled") {
         await host.activateEvent("onNotebookSerializer:" + notebookType);
         if (!notebookSerializers.has(notebookType))
@@ -669,6 +671,7 @@ module.exports = function installRuntime(api, host) {
         if (!entry)
           throw new Error(`No serializer for notebook type ${notebookType}`);
         const bytes = await api.workspace.fs.readFile(uri);
+        diskBytes = Buffer.from(bytes);
         data = await host.scope.run(entry.ext, () =>
           entry.serializer.deserializeNotebook(
             bytes,
@@ -691,8 +694,9 @@ module.exports = function installRuntime(api, host) {
         cellAt: (index) => cells[index],
         getCells: (range) =>
           range ? cells.slice(range.start, range.end) : [...cells],
-        save: async () => false,
+        save: () => saveNotebook(notebook),
       };
+      notebookState.set(notebook, { session: ++serial, diskBytes });
       for (const [index, cell] of (data?.cells ?? []).entries()) {
         const document = updateDocument({
           uri: uri
@@ -705,6 +709,7 @@ module.exports = function installRuntime(api, host) {
           text: cell.value,
           languageId: cell.languageId,
         });
+        document.save = notebook.save;
         cells.push({ ...cell, index, notebook, document });
       }
       notebookDocuments.set(key, notebook);
@@ -718,14 +723,200 @@ module.exports = function installRuntime(api, host) {
       openingNotebooks.delete(key);
     }
   }
-  const notebookPreview = (notebook) => ({
+  function canSaveNotebook(notebook) {
+    return (
+      !notebook.isUntitled &&
+      !!notebookSerializers.get(notebook.notebookType)?.serializer
+        .serializeNotebook &&
+      api.workspace.fs.isWritableFileSystem(notebook.uri.scheme) !== false
+    );
+  }
+  async function saveNotebook(notebook) {
+    if (notebook.isClosed || !canSaveNotebook(notebook)) return false;
+    const state = notebookState.get(notebook);
+    const previous = state.saving;
+    const saving = (async () => {
+      if (previous) await previous.catch(() => {});
+      if (notebook.isClosed) return false;
+      if (!notebook.isDirty) return true;
+      const { serializer, options, ext } = notebookSerializers.get(
+        notebook.notebookType,
+      );
+      const version = notebook.version;
+      const cells = notebook.getCells().map((cell) => ({
+        kind: cell.kind,
+        languageId: cell.document.languageId,
+        value: cell.document.getText(),
+        metadata: Object.fromEntries(
+          Object.entries(cell.metadata ?? {}).filter(
+            ([key]) => !options?.transientCellMetadata?.[key],
+          ),
+        ),
+        outputs: options?.transientOutputs
+          ? []
+          : (cell.outputs ?? []).map((output) => ({
+              ...output,
+              items: [...output.items],
+            })),
+        executionSummary: cell.executionSummary,
+      }));
+      const data = Object.assign(new api.NotebookData(cells), {
+        metadata: Object.fromEntries(
+          Object.entries(notebook.metadata).filter(
+            ([key]) => !options?.transientDocumentMetadata?.[key],
+          ),
+        ),
+      });
+      const bytes = await host.scope.run(ext, () =>
+        serializer.serializeNotebook(
+          data,
+          new api.CancellationTokenSource().token,
+        ),
+      );
+      if (state.diskBytes) {
+        const onDisk = await api.workspace.fs.readFile(notebook.uri);
+        if (!state.diskBytes.equals(onDisk))
+          throw new Error("The notebook changed on disk.");
+      }
+      if (notebook.isClosed) return false;
+      await api.workspace.fs.writeFile(notebook.uri, bytes);
+      state.diskBytes = Buffer.from(bytes);
+      if (notebook.version === version) {
+        notebook.isDirty = false;
+        for (const { document } of notebook.getCells())
+          if (document.isDirty)
+            updateDocument(
+              { uri: document.uri.toString(), isDirty: false },
+              "save",
+            );
+      }
+      event("workspace.onDidSaveNotebookDocument").fire(notebook);
+      emit("notebookState", {
+        ...notebookIdentity(notebook),
+        dirty: notebook.isDirty,
+      });
+      return true;
+    })();
+    state.saving = saving;
+    try {
+      return await saving;
+    } finally {
+      if (state.saving === saving) state.saving = undefined;
+    }
+  }
+  const notebookIdentity = (notebook) => ({
     uri: notebook.uri.toString(),
+    session: notebookState.get(notebook)?.session,
+  });
+  const imageMimes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+  const outputMimes = [
+    ...imageMimes,
+    "text/html",
+    "text/markdown",
+    "application/json",
+    "application/vnd.code.notebook.error",
+    "application/vnd.code.notebook.stderr",
+    "application/vnd.code.notebook.stdout",
+    "text/plain",
+  ];
+  function notebookOutputs(cell) {
+    let remaining = 4 * 1024 * 1024;
+    return (cell.outputs ?? []).slice(-100).flatMap(({ items = [] }) => {
+      const mime = outputMimes.find((type) =>
+        items.some((item) => item.mime === type),
+      );
+      if (!mime)
+        return [{ mime: "text/plain", value: "Unsupported output format" }];
+      const matching = items.filter((item) => item.mime === mime);
+      const size = matching.reduce((total, { data }) => total + data.length, 0);
+      if (size > remaining)
+        return [
+          { mime: "text/plain", value: "Output is too large to display" },
+        ];
+      remaining -= size;
+      const bytes = Buffer.concat(
+        matching.map(({ data }) => Buffer.from(data)),
+      );
+      return [
+        {
+          mime,
+          value: imageMimes.includes(mime)
+            ? bytes.toString("base64")
+            : bytes.toString("utf8"),
+        },
+      ];
+    });
+  }
+  function notebookControllerFor(notebook, cell) {
+    return [...notebookControllers.values()]
+      .filter(
+        ({ controller }) =>
+          controller.notebookType === notebook.notebookType &&
+          typeof controller.executeHandler === "function" &&
+          (!cell ||
+            !controller.supportedLanguages.length ||
+            controller.supportedLanguages.includes(cell.document.languageId)),
+      )
+      .sort(
+        (a, b) =>
+          (b.controller.affinities.get(notebook) ?? 0) -
+          (a.controller.affinities.get(notebook) ?? 0),
+      )[0];
+  }
+  function publishNotebookControllers(type) {
+    for (const notebook of notebookDocuments.values())
+      if (notebook.notebookType === type)
+        emit("notebookState", {
+          ...notebookIdentity(notebook),
+          runnable: !!notebookControllerFor(notebook),
+        });
+  }
+  function notebookCellChanged(cell, change, persisted = true) {
+    const notebook = cell.notebook;
+    if (!notebook || notebook.isClosed) return;
+    notebook.version++;
+    if (persisted) notebook.isDirty = true;
+    event("workspace.onDidChangeNotebookDocument").fire({
+      notebook,
+      contentChanges: [],
+      cellChanges: [{ cell, ...change }],
+    });
+  }
+  function publishNotebookCell(cell) {
+    if (!cell.notebook || cell.notebook.isClosed) return;
+    emit("notebookState", {
+      ...notebookIdentity(cell.notebook),
+      index: cell.index,
+      dirty: cell.notebook.isDirty,
+      outputs: notebookOutputs(cell),
+      running:
+        notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell),
+    });
+  }
+  function requireNotebook(uri, session) {
+    const notebook = notebookDocuments.get(uri);
+    if (
+      !notebook ||
+      notebook.isClosed ||
+      notebookState.get(notebook)?.session !== session
+    )
+      throw new Error("The notebook is no longer open.");
+    return notebook;
+  }
+  const notebookPreview = (notebook) => ({
+    ...notebookIdentity(notebook),
     notebookType: notebook.notebookType,
     label: path.basename(notebook.uri.path),
-    cells: notebook.getCells().map(({ kind, document }) => ({
-      kind,
-      languageId: document.languageId,
-      text: document.getText(),
+    dirty: notebook.isDirty,
+    canSave: canSaveNotebook(notebook),
+    runnable: !!notebookControllerFor(notebook),
+    cells: notebook.getCells().map((cell) => ({
+      kind: cell.kind,
+      languageId: cell.document.languageId,
+      text: cell.document.getText(),
+      outputs: notebookOutputs(cell),
+      running:
+        notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell),
     })),
   });
   function notebookEditor(notebook, key, viewColumn = 1) {
@@ -777,7 +968,11 @@ module.exports = function installRuntime(api, host) {
       if (resources.has(uri) || !notebook) continue;
       notebookDocuments.delete(uri);
       notebook.isClosed = true;
-      for (const { document } of notebook.getCells()) {
+      for (const cell of notebook.getCells()) {
+        const execution = notebookExecutions.get(cell);
+        execution?.cancel();
+        execution?.execution.end(undefined);
+        const { document } = cell;
         documents.delete(document.uri.toString());
         document.isClosed = true;
         documentClosed.fire(document);
@@ -3106,16 +3301,27 @@ module.exports = function installRuntime(api, host) {
     },
   };
   const notebookControllers = new Map();
+  const notebookExecutions = new WeakMap();
+  const dispatchingNotebookCells = new WeakSet();
   const onDidChangeNotebookCellExecutionStateEmitter = event(
     "notebookCellExecution",
   );
   api.notebooks = {
     createNotebookController(id, notebookType, label, handler) {
+      const owner = own();
+      const key = owner.id + ":" + id;
+      let executeHandler = handler;
       const controller = {
         id,
         notebookType,
         label,
-        handler,
+        get executeHandler() {
+          return executeHandler;
+        },
+        set executeHandler(value) {
+          executeHandler = value;
+          publishNotebookControllers(notebookType);
+        },
         description: "",
         detail: "",
         interruptHandler: undefined,
@@ -3127,8 +3333,42 @@ module.exports = function installRuntime(api, host) {
           controller.affinities.set(notebook, affinity);
         },
         createNotebookCellExecution(cell) {
-          let executionOrder = 0;
+          if (notebookExecutions.has(cell))
+            throw new Error("The notebook cell already has an execution.");
+          let executionOrder;
+          let startTime;
+          let ended = false;
           const tokenSource = new api.CancellationTokenSource();
+          const list = (value) => (Array.isArray(value) ? value : [value]);
+          const updateOutputs = (target, outputs) => {
+            if (
+              ended ||
+              target?.notebook !== cell.notebook ||
+              target?.notebook?.isClosed
+            )
+              return;
+            target.outputs = outputs;
+            const options = notebookSerializers.get(
+              target.notebook?.notebookType,
+            )?.options;
+            notebookCellChanged(
+              target,
+              { outputs },
+              !options?.transientOutputs,
+            );
+            publishNotebookCell(target);
+          };
+          const updateItems = (items, output, append) => {
+            if (ended) return;
+            const target = (cell.notebook?.getCells() ?? [cell]).find(
+              (candidate) => candidate.outputs?.includes(output),
+            );
+            if (!target) return;
+            output.items = append
+              ? [...output.items, ...list(items)]
+              : list(items);
+            updateOutputs(target, [...target.outputs]);
+          };
           const execution = {
             get executionOrder() {
               return executionOrder;
@@ -3138,48 +3378,72 @@ module.exports = function installRuntime(api, host) {
             },
             token: tokenSource.token,
             cell,
-            start(startTime) {
+            start(time) {
+              if (ended) return;
+              startTime = time;
               onDidChangeNotebookCellExecutionStateEmitter.fire({
                 cell,
                 state: 3, // Executing
               });
             },
             end(success, endTime) {
-              if (cell) {
-                cell.executionSummary = new api.NotebookCellExecutionSummary(
-                  executionOrder,
-                  success !== false,
-                  endTime ? { startTime: 0, endTime } : undefined,
-                );
-              }
+              if (ended) return;
+              ended = true;
+              notebookExecutions.delete(cell);
+              tokenSource.dispose();
+              cell.executionSummary = new api.NotebookCellExecutionSummary(
+                executionOrder,
+                success,
+                startTime !== undefined && endTime !== undefined
+                  ? { startTime, endTime }
+                  : undefined,
+              );
+              notebookCellChanged(
+                cell,
+                { executionSummary: cell.executionSummary },
+                false,
+              );
+              publishNotebookCell(cell);
               onDidChangeNotebookCellExecutionStateEmitter.fire({
                 cell,
                 state: 1, // Idle
               });
             },
-            clearOutput(cellOrIndex) {
-              if (cell) cell.outputs = [];
+            async clearOutput(target = cell) {
+              updateOutputs(target, []);
             },
-            replaceOutput(outputs, cellOrIndex) {
-              if (cell)
-                cell.outputs = Array.isArray(outputs) ? outputs : [outputs];
+            async replaceOutput(outputs, target = cell) {
+              updateOutputs(target, list(outputs));
             },
-            appendOutput(outputs, cellOrIndex) {
-              if (cell) {
-                const arr = Array.isArray(outputs) ? outputs : [outputs];
-                cell.outputs.push(...arr);
-              }
+            async appendOutput(outputs, target = cell) {
+              updateOutputs(target, [
+                ...(target.outputs ?? []),
+                ...list(outputs),
+              ]);
             },
-            replaceOutputItems(items, output) {},
-            appendOutputItems(items, output) {},
+            async replaceOutputItems(items, output) {
+              updateItems(items, output, false);
+            },
+            async appendOutputItems(items, output) {
+              updateItems(items, output, true);
+            },
           };
+          notebookExecutions.set(cell, {
+            execution,
+            cancel: () => tokenSource.cancel(),
+          });
+          publishNotebookCell(cell);
           return execution;
         },
         dispose() {
-          notebookControllers.delete(id);
+          if (notebookControllers.get(key)?.controller !== controller) return;
+          notebookControllers.delete(key);
+          controller.affinities.clear();
+          publishNotebookControllers(notebookType);
         },
       };
-      notebookControllers.set(id, controller);
+      notebookControllers.set(key, { controller, owner });
+      publishNotebookControllers(notebookType);
       return controller;
     },
     registerNotebookCellStatusBarItemProvider(notebookType, provider) {
@@ -3190,25 +3454,6 @@ module.exports = function installRuntime(api, host) {
       onDidChangeNotebookCellExecutionStateEmitter.event,
   };
   api.extensions.onDidChange = event("extensions").event;
-  class NotebookCellOutputItem {
-    constructor(data, mime) {
-      this.data = data;
-      this.mime = mime;
-    }
-    static text(value, mime = "text/plain") {
-      return new this(Buffer.from(value), mime);
-    }
-    static json(value, mime = "application/json") {
-      return this.text(JSON.stringify(value), mime);
-    }
-    static error(e) {
-      return this.json(
-        { name: e.name, message: e.message, stack: e.stack },
-        "application/vnd.code.notebook.error",
-      );
-    }
-  }
-  Object.assign(api, { NotebookCellOutputItem });
   const runtime = {
     request,
     secrets(ext) {
@@ -3527,6 +3772,75 @@ module.exports = function installRuntime(api, host) {
           });
         }
         return null;
+      },
+      notebookEdit({ uri, session, cells }) {
+        const notebook = requireNotebook(uri, session);
+        const edits = cells.map(({ index, text }) => {
+          const cell = notebook.cellAt(index);
+          if (!cell || typeof text !== "string")
+            throw new Error("Invalid notebook cell edit.");
+          return { cell, text };
+        });
+        for (const { cell, text } of edits) {
+          if (cell.document.getText() === text) continue;
+          updateDocument({
+            uri: cell.document.uri.toString(),
+            text,
+            isDirty: true,
+          });
+          notebookCellChanged(cell, { document: cell.document });
+        }
+        return true;
+      },
+      notebookSave({ uri, session }) {
+        return saveNotebook(requireNotebook(uri, session));
+      },
+      notebookRun({ uri, session, index }) {
+        const notebook = requireNotebook(uri, session);
+        const cell = notebook.cellAt(index);
+        if (cell?.kind !== api.NotebookCellKind.Code)
+          throw new Error("Select a code cell to run.");
+        if (notebookExecutions.has(cell) || dispatchingNotebookCells.has(cell))
+          return false;
+        const entry = notebookControllerFor(notebook, cell);
+        if (!entry)
+          throw new Error(
+            `No notebook controller can run ${cell.document.languageId}.`,
+          );
+        dispatchingNotebookCells.add(cell);
+        publishNotebookCell(cell);
+        void (async () => {
+          try {
+            await host.scope.run(entry.owner, () =>
+              entry.controller.executeHandler(
+                [cell],
+                notebook,
+                entry.controller,
+              ),
+            );
+          } catch (error) {
+            if (notebook.isClosed) return;
+            const execution =
+              notebookExecutions.get(cell)?.execution ??
+              entry.controller.createNotebookCellExecution(cell);
+            await execution.appendOutput(
+              new api.NotebookCellOutput([
+                api.NotebookCellOutputItem.error(error),
+              ]),
+            );
+            execution.end(false);
+          } finally {
+            dispatchingNotebookCells.delete(cell);
+            publishNotebookCell(cell);
+          }
+        })().catch((error) =>
+          emit("output", {
+            text: String(error),
+            level: "error",
+            extension: entry.owner.id,
+          }),
+        );
+        return true;
       },
       editorViewport({ editors: updates = [] }) {
         for (const { uri, visibleRanges } of updates) {

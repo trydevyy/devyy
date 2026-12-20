@@ -15,7 +15,14 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -3382,7 +3389,23 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     const v = require('vscode');
     let captured;
     const events = [];
+    const edits = [];
     exports.activate = () => {
+      v.workspace.onDidChangeNotebookDocument(({cellChanges}) => {
+        for (const change of cellChanges)
+          if (change.document) edits.push(change.document.getText());
+      });
+      v.commands.registerCommand('tabs.edits', () => edits);
+      const controller = v.notebooks.createNotebookController('fixture', 'fixture-cells', 'Fixture', async ([cell]) => {
+        const run = controller.createNotebookCellExecution(cell);
+        run.start();
+        const output = new v.NotebookCellOutput([v.NotebookCellOutputItem.stdout('Running ')]);
+        await run.replaceOutput(output);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        await run.appendOutputItems(v.NotebookCellOutputItem.stdout(cell.document.getText()), output);
+        await run.appendOutput(new v.NotebookCellOutput([v.NotebookCellOutputItem.json({ ok: true })]));
+        run.end(true);
+      });
       v.window.tabGroups.onDidChangeTabs(({opened, closed, changed}) =>
         events.push([opened.length, closed.length, changed.length]));
       v.commands.registerCommand('tabs.notebook', async () => {
@@ -3421,6 +3444,10 @@ test("notebook and diff tabs expose their resources and close targets", async (t
       deserializeNotebook: bytes => new v.NotebookData([
         new v.NotebookCellData(v.NotebookCellKind.Code, Buffer.from(bytes).toString(), 'python')
       ]),
+      serializeNotebook: data => Buffer.from(JSON.stringify(data.cells.map(cell => ({
+        source: cell.value,
+        outputs: cell.outputs.map(output => output.items.map(item => Buffer.from(item.data).toString())),
+      })))),
     });
   `,
   );
@@ -3458,7 +3485,13 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   const show = await next("showNotebook");
   const { notebook } = show.params;
   assert.deepEqual(notebook.cells, [
-    { kind: 2, languageId: "python", text: "before.cells" },
+    {
+      kind: 2,
+      languageId: "python",
+      text: "before.cells",
+      outputs: [],
+      running: false,
+    },
   ]);
   const tab = {
     key: "notebook",
@@ -3482,6 +3515,46 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   });
   await report({ notebookTabs: [tab], activeTabKey: tab.key });
   assert.equal((await command("tabs.inspect")).sameHandle, true);
+  const identity = { uri: notebook.uri, session: notebook.session };
+  assert.equal(notebook.canSave, true);
+  assert.equal(notebook.runnable, true);
+  await f.request("notebookEdit", {
+    ...identity,
+    cells: [{ index: 0, text: "print(2)" }],
+  });
+  assert.deepEqual(await command("tabs.edits"), ["print(2)"]);
+  assert.equal(await f.request("notebookRun", { ...identity, index: 0 }), true);
+  const output = await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "notebookState" && payload.index === 0 && !payload.running,
+  );
+  assert.deepEqual(output.outputs, [
+    { mime: "application/vnd.code.notebook.stdout", value: "Running print(2)" },
+    { mime: "application/json", value: '{"ok":true}' },
+  ]);
+  assert.equal(output.running, false);
+  assert.equal(await f.request("notebookSave", identity), true);
+  const saved = await readFile(left, "utf8");
+  assert.deepEqual(JSON.parse(saved), [
+    {
+      source: "print(2)",
+      outputs: [["Running ", "print(2)"], ['{"ok":true}']],
+    },
+  ]);
+  assert.equal(
+    f.events.findLast(({ event }) => event === "notebookState").payload.dirty,
+    false,
+  );
+  await f.request("notebookEdit", {
+    ...identity,
+    cells: [{ index: 0, text: "unsaved draft" }],
+  });
+  await writeFile(left, "external change");
+  await assert.rejects(f.request("notebookSave", identity), /changed on disk/);
+  assert.equal(await readFile(left, "utf8"), "external change");
+  await writeFile(left, saved);
+  assert.equal(await f.request("notebookSave", identity), true);
 
   const diff = command("tabs.diff", [left, right]);
   const diffRequest = await next("diff");
@@ -3555,6 +3628,13 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   assert.deepEqual(read.params, { key, side: "side=original" });
   await reply(read, { text: "original snapshot", path: "src/hello world.ts" });
   assert.equal(await reading, "original snapshot");
+  await assert.rejects(
+    f.request("notebookEdit", {
+      ...identity,
+      cells: [{ index: 0, text: "stale" }],
+    }),
+    /no longer open/,
+  );
 });
 
 test("language features resolve lazy lenses and retain each semantic provider's legend", async (t) => {
