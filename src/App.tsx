@@ -56,7 +56,7 @@ import {
   type ReactNode,
 } from "react";
 import { EditorView } from "@codemirror/view";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, type Transaction } from "@codemirror/state";
 import { openSearchPanel } from "@codemirror/search";
 import { undo, redo, selectAll } from "@codemirror/commands";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -137,6 +137,7 @@ import {
   isExtensionSavePending,
   sendExtensionEditorState,
   notifyExtensionDocumentWillSave,
+  queueExtensionDocumentChanges,
   sendExtensionEditorViewport,
 } from "./lib/extensionWorkbench";
 import {
@@ -2491,14 +2492,33 @@ export default function App() {
     },
     [],
   );
-  const edit = useCallback((path: string, content: string) => {
-    if (
-      wsRef.current.root !== "demo" &&
-      !tabsRef.current.find((tab) => tab.path === path)?.extensionUri
-    )
-      queueDocumentChange(path, content);
-    setTabs((old) => old.map((t) => (t.path === path ? { ...t, content } : t)));
-  }, []);
+  const edit = useCallback(
+    (path: string, content: string, transactions?: readonly Transaction[]) => {
+      const root = wsRef.current.root;
+      const target = tabsRef.current.find((tab) => tab.path === path);
+      if (root !== "demo" && !target?.extensionUri)
+        queueDocumentChange(path, content);
+      if (
+        transactions &&
+        target &&
+        !target.previewKind &&
+        !target.webviewId &&
+        (target.extensionUri || root !== "demo")
+      ) {
+        const uri =
+          target.extensionUri ??
+          fileUri(root.replace(/[\\/]$/, "") + "/" + path);
+        queueExtensionDocumentChanges(uri, content, transactions);
+      }
+      tabsRef.current = tabsRef.current.map((tab) =>
+        tab.path === path ? { ...tab, content } : tab,
+      );
+      setTabs((old) =>
+        old.map((t) => (t.path === path ? { ...t, content } : t)),
+      );
+    },
+    [],
+  );
   const applyAIProposal = useCallback(
     async (targetProp: {
       path: string;

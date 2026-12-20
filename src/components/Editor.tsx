@@ -25,6 +25,7 @@ import {
   RangeSet,
   StateEffect,
   StateField,
+  type Transaction,
 } from "@codemirror/state";
 import {
   EditorView,
@@ -498,7 +499,11 @@ export interface EditorProps {
   value: string;
   settings: Settings;
   diagnostics: LspDiagnostic[];
-  onChange: (path: string, text: string) => void;
+  onChange: (
+    path: string,
+    text: string,
+    transactions: readonly Transaction[],
+  ) => void;
   onCursor: (path: string, line: number, col: number) => void;
   onView: (path: string, view: EditorView | null) => void;
   onDefinition: () => void;
@@ -711,6 +716,7 @@ function Editor(props: EditorProps) {
               current.current.onChange(
                 current.current.path,
                 update.state.sliceDoc(),
+                update.transactions,
               );
               update.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
                 const s = text.toString();

@@ -36,18 +36,22 @@ it("keeps only the newest editor snapshot while the extension host is busy", asy
     .mockResolvedValue(undefined);
   window.dispatchEvent(new Event("devyy-extension-host-ready"));
 
-  sendExtensionEditorState({ version: 0 });
+  sendExtensionEditorState({ version: 0, documents: [] });
   await vi.advanceTimersByTimeAsync(50);
   for (let version = 1; version <= 100; version++) {
-    sendExtensionEditorState({ version });
+    sendExtensionEditorState({ version, documents: [] });
     await vi.advanceTimersByTimeAsync(60);
   }
   expect(hostRequest).toHaveBeenCalledExactlyOnceWith("editorState", {
     version: 0,
+    documents: [],
   });
 
   acknowledge(undefined);
   await vi.advanceTimersByTimeAsync(50);
   expect(hostRequest).toHaveBeenCalledTimes(2);
-  expect(hostRequest).toHaveBeenLastCalledWith("editorState", { version: 100 });
+  expect(hostRequest).toHaveBeenLastCalledWith("editorState", {
+    version: 100,
+    documents: [],
+  });
 });

@@ -11,6 +11,7 @@
 - Extensions receive editor-option and split-column change events. Windows document URIs resolve to the same editor across tabs, viewport updates, saves, and language requests.
 - Local Explorer creates, renames, and deletes emit workspace file lifecycle events for extensions. Renaming a file to match a project marker also rechecks extension activation.
 - Extensions can participate in manual and automatic text document saves with `onWillSaveTextDocument`. Their asynchronous edits run in order within a shared time budget and are skipped if the buffer changes while they are pending.
+- Document change events carry individual edit ranges, including multi-cursor edits, and identify undo and redo. Save-state changes emit an event without text edits.
 
 ## v0.5.0 (2026-12-20)
 

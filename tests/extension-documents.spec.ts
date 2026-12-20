@@ -459,6 +459,49 @@ test("virtual documents refresh read-only content and writable providers keep la
   await content.press("x");
   await expect(content).toContainText("xone");
   await expect(content).toContainText("xtwo");
+  const transactions = () =>
+    page.evaluate(() => {
+      const { apiCalls } = window as unknown as {
+        apiCalls: {
+          method: string;
+          params: {
+            documents?: {
+              uri: string;
+              incremental?: { transactions: unknown[] };
+            }[];
+          };
+        }[];
+      };
+      return apiCalls
+        .filter(({ method }) => method === "editorState")
+        .flatMap(({ params }) => params.documents ?? [])
+        .filter(({ uri }) => uri === "memory:/scratch")
+        .flatMap(({ incremental }) => incremental?.transactions ?? []);
+    });
+  await expect.poll(transactions).toContainEqual({
+    changes: [
+      { from: 0, to: 0, text: "x" },
+      { from: 4, to: 4, text: "x" },
+    ],
+  });
+  await content.press(`${mod}+z`);
+  await expect(content).toHaveText("onetwo");
+  await expect.poll(transactions).toContainEqual({
+    reason: 1,
+    changes: [
+      { from: 0, to: 1, text: "" },
+      { from: 5, to: 6, text: "" },
+    ],
+  });
+  await content.press(`${mod}+Shift+z`);
+  await expect(content).toHaveText("xonextwo");
+  await expect.poll(transactions).toContainEqual({
+    reason: 2,
+    changes: [
+      { from: 0, to: 0, text: "x" },
+      { from: 4, to: 4, text: "x" },
+    ],
+  });
   await page.keyboard.press(`${mod}+s`);
   await expect
     .poll(() =>

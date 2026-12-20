@@ -15,14 +15,77 @@
 
 import { hostRequest } from "./extensionHost";
 import { native } from "./native";
+import type { EditorState, Transaction } from "@codemirror/state";
 export { fileUri } from "./fileUri";
-let state: Record<string, unknown> | undefined;
+type EditorSnapshot = Record<string, unknown> & {
+  documents: { uri: string; text: string }[];
+};
+type ExtensionDocumentTransaction = {
+  changes: { from: number; to: number; text: string }[];
+  reason?: 1 | 2;
+};
+let state: EditorSnapshot | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
 let inFlight: Promise<unknown> | undefined;
 let nextSaveId = 0;
 const pendingSaves = new Map<number, string>();
-export function sendExtensionEditorState(value: Record<string, unknown>) {
+const documentChanges = new Map<
+  string,
+  {
+    before: EditorState;
+    end: EditorState;
+    after: string;
+    transactions: ExtensionDocumentTransaction[];
+  }
+>();
+export function queueExtensionDocumentChanges(
+  uri: string,
+  after: string,
+  updates: readonly Transaction[],
+) {
+  if (!running || !updates.length) return;
+  const before = updates[0].startState;
+  const end = updates[updates.length - 1].state;
+  const transactions: ExtensionDocumentTransaction[] = updates
+    .filter((update) => update.docChanged)
+    .map((update) => {
+      const { startState } = update;
+      const offset = (position: number) =>
+        position +
+        (startState.doc.lineAt(position).number - 1) *
+          (startState.lineBreak.length - 1);
+      const changes: ExtensionDocumentTransaction["changes"] = [];
+      update.changes.iterChanges((from, to, _newFrom, _newTo, text) => {
+        changes.push({
+          from: offset(from),
+          to: offset(to),
+          text: text.sliceString(0, text.length, update.state.lineBreak),
+        });
+      });
+      return {
+        changes,
+        reason: update.isUserEvent("undo")
+          ? 1
+          : update.isUserEvent("redo")
+            ? 2
+            : undefined,
+      };
+    });
+  const pending = documentChanges.get(uri);
+  if (
+    pending?.end.doc === before.doc &&
+    pending.end.lineBreak === before.lineBreak &&
+    pending.transactions.length + transactions.length <= 128
+  ) {
+    pending.after = after;
+    pending.end = end;
+    pending.transactions.push(...transactions);
+  } else {
+    documentChanges.set(uri, { before, end, after, transactions });
+  }
+}
+export function sendExtensionEditorState(value: EditorSnapshot) {
   state = value;
   clearTimeout(timer);
   if (native && running && !inFlight) timer = setTimeout(flushEditorState, 50);
@@ -43,6 +106,24 @@ export async function notifyExtensionDocumentWillSave(document: {
   reason: number;
 }) {
   if (!native || !running) return;
+  if (documentChanges.size || inFlight) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const synced = await Promise.race([
+        (async () => {
+          await inFlight?.catch(() => {});
+          await flushEditorState();
+          return true;
+        })(),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), 250);
+        }),
+      ]);
+      if (!synced || !running) return;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const { path, ...params } = document;
   const saveId = ++nextSaveId;
   pendingSaves.set(saveId, path);
@@ -59,8 +140,25 @@ export function isExtensionSavePending(saveId: unknown, path: string | null) {
 }
 async function flushEditorState() {
   const pending = state;
-  if (!running || inFlight || !pending) return;
-  const request = hostRequest("editorState", pending);
+  if (!running || !pending) return;
+  if (inFlight) return;
+  clearTimeout(timer);
+  const documents = pending.documents.map((document) => {
+    const changes = documentChanges.get(document.uri);
+    if (changes?.after !== document.text) return document;
+    documentChanges.delete(document.uri);
+    return {
+      ...document,
+      incremental: {
+        before: changes.before.sliceDoc(),
+        transactions: changes.transactions,
+      },
+    };
+  });
+  const open = new Set(documents.map(({ uri }) => uri));
+  for (const uri of documentChanges.keys())
+    if (!open.has(uri)) documentChanges.delete(uri);
+  const request = hostRequest("editorState", { ...pending, documents });
   inFlight = request;
   try {
     await request;
@@ -80,6 +178,7 @@ window.addEventListener("devyy-extension-host-ready", () => {
 window.addEventListener("devyy-extension-host-reset", () => {
   running = false;
   pendingSaves.clear();
+  documentChanges.clear();
   inFlight = undefined;
   clearTimeout(timer);
 });

@@ -89,10 +89,12 @@ module.exports = function installRuntime(api, host) {
                     ? edit.snippet
                     : edit.snippet.value
                   : "",
-          }))
-          .sort((a, b) => b.from - a.from || b.to - a.to || b.index - a.index);
+          }));
         let next = text;
-        for (const edit of edits)
+        const ordered = [...edits].sort(
+          (a, b) => b.from - a.from || b.to - a.to || b.index - a.index,
+        );
+        for (const edit of ordered)
           next = next.slice(0, edit.from) + edit.text + next.slice(edit.to);
         const eol = change.edits.find((edit) => edit.newEol)?.newEol;
         if (eol) next = next.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
@@ -101,6 +103,7 @@ module.exports = function installRuntime(api, host) {
           text: next,
           languageId: doc.languageId,
           isDirty: true,
+          incremental: { before: text, transactions: [{ changes: edits }] },
         });
       }
     return applied;
@@ -136,6 +139,42 @@ module.exports = function installRuntime(api, host) {
   }
   function documentKey(uri) {
     return Uri.parse(uri).toString();
+  }
+  function replayDocumentTransactions(before, after, incremental) {
+    if (
+      incremental?.before !== before ||
+      !Array.isArray(incremental.transactions)
+    )
+      return [];
+    let text = before;
+    const steps = [];
+    for (const { changes, reason } of incremental.transactions) {
+      if (!Array.isArray(changes)) return [];
+      const ordered = changes
+        .map((change, index) => ({ ...change, index }))
+        .sort((a, b) => b.from - a.from || b.to - a.to || b.index - a.index);
+      let end = text.length;
+      for (const { from, to, text: insert } of ordered) {
+        if (
+          !Number.isInteger(from) ||
+          !Number.isInteger(to) ||
+          from < 0 ||
+          from > to ||
+          to > end ||
+          typeof insert !== "string"
+        )
+          return [];
+        text = text.slice(0, from) + insert + text.slice(to);
+        end = from;
+      }
+      if (ordered.length)
+        steps.push({
+          changes: ordered,
+          text,
+          reason: reason === 1 || reason === 2 ? reason : undefined,
+        });
+    }
+    return text === after ? steps : [];
   }
   function updateDocument(value, reason = "change") {
     const uri = Uri.parse(value.uri),
@@ -240,29 +279,48 @@ module.exports = function installRuntime(api, host) {
       };
       documents.set(key, doc);
     }
-    const old = doc.getText(),
-      oldRange = new Range(new Position(0, 0), doc.positionAt(old.length));
-    if (value.text !== undefined) doc._set(value.text);
+    const old = doc.getText();
+    const oldDirty = doc.isDirty;
+    const next = value.text ?? old;
     doc.languageId = value.languageId || doc.languageId;
-    if (opened || old !== doc.getText()) doc.version++;
-    doc.eol = doc.getText().includes("\r\n") ? 2 : 1;
     doc.isDirty = !!value.isDirty;
     doc.isClosed = false;
     doc.isUntitled = doc.uri.scheme === "untitled";
-    if (opened) documentOpened.fire(doc);
-    else if (old !== doc.getText())
-      documentChanged.fire({
-        document: doc,
-        contentChanges: [
-          {
-            range: oldRange,
-            rangeOffset: 0,
-            rangeLength: old.length,
-            text: doc.getText(),
-          },
-        ],
-        reason: undefined,
-      });
+    if (opened) {
+      doc._set(next);
+      doc.version++;
+      doc.eol = next.includes("\r\n") ? 2 : 1;
+      documentOpened.fire(doc);
+    } else {
+      const replay = replayDocumentTransactions(old, next, value.incremental);
+      const steps = replay.length
+        ? replay
+        : old !== next
+          ? [{ changes: [{ from: 0, to: old.length, text: next }], text: next }]
+          : [];
+      for (const step of steps) {
+        const contentChanges = step.changes.map(({ from, to, text }) => ({
+          range: new Range(doc.positionAt(from), doc.positionAt(to)),
+          rangeOffset: from,
+          rangeLength: to - from,
+          text,
+        }));
+        doc._set(step.text);
+        doc.version++;
+        doc.eol = step.text.includes("\r\n") ? 2 : 1;
+        documentChanged.fire({
+          document: doc,
+          contentChanges,
+          reason: step.reason,
+        });
+      }
+      if (!steps.length && oldDirty !== doc.isDirty)
+        documentChanged.fire({
+          document: doc,
+          contentChanges: [],
+          reason: undefined,
+        });
+    }
     if (reason === "save") event("workspace.onDidSaveTextDocument").fire(doc);
     return doc;
   }
@@ -3124,7 +3182,7 @@ module.exports = function installRuntime(api, host) {
                   applyEdits(
                     {
                       documents: [{ uri: key, textBefore, version, edits }],
-                        saveId,
+                      saveId,
                     },
                     source.token,
                   ),

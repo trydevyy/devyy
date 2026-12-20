@@ -1545,6 +1545,91 @@ test(
   },
 );
 
+test("document events preserve incremental UTF-16 ranges, undo and redo across one snapshot", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "document-transactions",
+    { activationEvents: ["*"] },
+    `
+    const { workspace, commands, Range } = require('vscode');
+    const events = [];
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(
+        workspace.onDidChangeTextDocument(event => events.push({
+          version: event.document.version,
+          text: event.document.getText(),
+          dirty: event.document.isDirty,
+          reason: event.reason,
+          changes: event.contentChanges.map(change => ({
+            isRange: change.range instanceof Range,
+            start: [change.range.start.line, change.range.start.character],
+            offset: change.rangeOffset,
+            length: change.rangeLength,
+            text: change.text,
+          })),
+        })),
+        commands.registerCommand('document.transactions', () => events),
+      );
+    };
+    `,
+  );
+  const statuses = await f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(statuses[0].status, "active", statuses[0].error);
+  const uri = "memory:/transactions.txt";
+  const before = "🙂x\r\nabc";
+  const after = "🙂y\r\naBc";
+  await f.request("editorState", { documents: [{ uri, text: before }] });
+  const changes = [
+    { from: 2, to: 3, text: "y" },
+    { from: 6, to: 7, text: "B" },
+  ];
+  const undoChanges = [
+    { from: 2, to: 3, text: "x" },
+    { from: 6, to: 7, text: "b" },
+  ];
+  await f.request("editorState", {
+    documents: [
+      {
+        uri,
+        text: after,
+        isDirty: true,
+        incremental: {
+          before,
+          transactions: [
+            { changes },
+            { reason: 1, changes: undoChanges },
+            { reason: 2, changes },
+          ],
+        },
+      },
+    ],
+  });
+  await f.request("documentSaved", { uri, text: after });
+  const events = await f.request("command", { id: "document.transactions" });
+  assert.deepEqual(
+    events.map(({ version, reason, text, dirty }) => [
+      version,
+      reason,
+      text,
+      dirty,
+    ]),
+    [
+      [2, undefined, after, true],
+      [3, 1, before, true],
+      [4, 2, after, true],
+      [4, undefined, after, false],
+    ],
+  );
+  assert.deepEqual(events[0].changes, [
+    { isRange: true, start: [1, 1], offset: 6, length: 1, text: "B" },
+    { isRange: true, start: [0, 2], offset: 2, length: 1, text: "y" },
+  ]);
+  assert.deepEqual(events.at(-1).changes, []);
+});
+
 test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
   const f = await fixture(t);
   const ext = await f.extension(
