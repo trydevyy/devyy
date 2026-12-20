@@ -672,6 +672,63 @@ test(
     assert.equal(await f.request("command", { id: "project.count" }), 1);
   },
 );
+test("Explorer file changes notify listeners and recheck workspace activation", async (t) => {
+  const f = await fixture(t);
+  const project = path.join(f.root, "project");
+  await mkdir(project);
+  const listener = await f.extension(
+    "file-events",
+    { activationEvents: ["*"] },
+    `
+    const { workspace, commands, Uri } = require('vscode');
+    let changes = [];
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(
+        workspace.onDidCreateFiles(({ files }) =>
+          changes.push(['create', files.every(Uri.isUri), files.map(file => file.path.split('/').pop())])),
+        workspace.onDidRenameFiles(({ files }) =>
+          changes.push(['rename', files.map(file => [file.oldUri.path.split('/').pop(), file.newUri.path.split('/').pop()])])),
+        workspace.onDidDeleteFiles(({ files }) =>
+          changes.push(['delete', files.map(file => file.path.split('/').pop())])),
+        commands.registerCommand('fileEvents.changes', () => changes),
+      );
+    };
+    `,
+  );
+  const late = await f.extension(
+    "rename-activation",
+    { activationEvents: ["workspaceContains:project.marker"] },
+    "exports.activate = () => {};",
+  );
+  const snapshot = await f.request("initialize", {
+    workspaceRoot: project,
+    storageRoot: f.root,
+    extensions: [listener, late],
+  });
+  assert.equal(snapshot.find(({ id }) => id === late.id).status, "idle");
+  const uri = (name) => pathToFileURL(path.join(project, name)).href;
+  await writeFile(path.join(project, "project.marker"), "");
+  const before = f.events.length;
+  await f.request("workspaceFileChanges", {
+    created: [uri("one file.txt")],
+    renamed: [{ oldUri: uri("pending"), newUri: uri("project.marker") }],
+    deleted: [uri("old.txt"), uri("folder")],
+  });
+  assert.deepEqual(await f.request("command", { id: "fileEvents.changes" }), [
+    ["create", true, ["one file.txt"]],
+    ["rename", [["pending", "project.marker"]]],
+    ["delete", ["old.txt", "folder"]],
+  ]);
+  await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "extensionStatus" &&
+      payload.id === late.id &&
+      payload.status === "active",
+    before,
+  );
+});
+
 test("workspaceContains activates when an extension creates its project marker", async (t) => {
   const f = await fixture(t);
   const project = path.join(f.root, "project");

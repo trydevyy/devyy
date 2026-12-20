@@ -9,6 +9,7 @@
 - Devyy checks discovered Node.js installations before launching the extension host, tries the next installation if a runtime cannot start, and reports loader errors if none work.
 - Unexpected Node.js exits include the extension name in host output when the process can identify which extension was running.
 - Extensions receive editor-option and split-column change events. Windows document URIs resolve to the same editor across tabs, viewport updates, saves, and language requests.
+- Local Explorer creates, renames, and deletes emit workspace file lifecycle events for extensions. Renaming a file to match a project marker also rechecks extension activation.
 
 ## v0.5.0 (2026-12-20)
 

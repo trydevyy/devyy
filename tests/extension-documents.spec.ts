@@ -163,6 +163,92 @@ async function request(
   expect(response.error).toBeUndefined();
 }
 
+test("local Explorer file actions publish extension lifecycle events", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (
+          command: string,
+          args?: Record<string, unknown>,
+        ) => Promise<unknown>;
+      };
+    };
+    const original = w.__TAURI_INTERNALS__.invoke;
+    const files = new Set(["main.rs"]);
+    w.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === "create_file") files.add(String(args?.path));
+      if (command === "rename_file") {
+        files.delete(String(args?.path));
+        files.add(String(args?.newPath));
+      }
+      if (command === "delete_file") files.delete(String(args?.path));
+      if (command === "open_workspace" || command === "refresh_workspace")
+        return {
+          root: "/work/pseudo-test",
+          name: "Test",
+          files: [...files].map((path) => ({
+            path,
+            name: path,
+            directory: false,
+          })),
+        };
+      return original(command, args);
+    };
+  });
+  await page
+    .getByRole("tabpanel", { name: "terminal", exact: true })
+    .getByRole("button", { name: "Open a folder", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Choose workspace" }),
+  ).toContainText("Test");
+  await page.getByRole("button", { name: "New file", exact: true }).click();
+  await page.getByRole("textbox", { name: "Value" }).fill("created file.txt");
+  await page.getByRole("button", { name: "Create file", exact: true }).click();
+  await page
+    .getByRole("button", { name: "created file.txt", exact: true })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  await page.getByRole("textbox", { name: "Value" }).fill("renamed.txt");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page
+    .getByRole("button", { name: "renamed.txt", exact: true })
+    .click({ button: "right" });
+  await page
+    .getByRole("menuitem", { name: "Delete file", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete file", exact: true })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { apiCalls } = window as unknown as {
+          apiCalls: { method: string; params: Record<string, unknown> }[];
+        };
+        return apiCalls
+          .filter(({ method }) => method === "workspaceFileChanges")
+          .map(({ params }) => params);
+      }),
+    )
+    .toEqual([
+      { created: ["file:///work/pseudo-test/created%20file.txt"] },
+      {
+        renamed: [
+          {
+            oldUri: "file:///work/pseudo-test/created%20file.txt",
+            newUri: "file:///work/pseudo-test/renamed.txt",
+          },
+        ],
+      },
+      { deleted: ["file:///work/pseudo-test/renamed.txt"] },
+    ]);
+});
+
 test("virtual documents refresh read-only content and writable providers keep language and multi-cursor edits", async ({
   page,
 }) => {

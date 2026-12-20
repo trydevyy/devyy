@@ -6,6 +6,7 @@
 - [x] Expose nested configuration groups to extensions through root and section lookups.
 - [x] Probe Node.js candidates and preserve startup diagnostics before loading extensions.
 - [x] Normalize editor-state URI keys and emit editor-option and view-column changes.
+- [x] Emit file lifecycle events after local Explorer operations and recheck project-marker activation after renames.
 - [ ] Reproduce the reported Windows host exit and verify GitLens and Error Lens activation with their real packages.
 - [ ] Track stable API coverage against a pinned VS Code API version and verify behavior through the workbench on macOS, Linux, and Windows.
 - [ ] Complete the compatibility gaps documented below, including scoped settings, extension activation, language features, and workbench integrations.

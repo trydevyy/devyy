@@ -1782,9 +1782,13 @@ const methods = {
     await checkWorkspaceContents();
     return snapshot();
   },
-  async workspaceFilesCreated() {
-    await checkWorkspaceContents();
-    return snapshot();
+  workspaceFileChanges(params) {
+    runtime.methods.workspaceFileChanges(params);
+    if (params.created?.length || params.renamed?.length)
+      void checkWorkspaceContents().catch((error) =>
+        emit("output", { name: "Extension activation", text: String(error) }),
+      );
+    return null;
   },
   async fileOperations(params) {
     const result = await runtime.methods.fileOperations(params);

@@ -458,7 +458,7 @@ pub async fn extension_host_request(
         "restart",
         "activateLanguage",
         "activateWorkspace",
-        "workspaceFilesCreated",
+        "workspaceFileChanges",
         "command",
         "tree",
         "treeCommand",
@@ -501,7 +501,7 @@ pub async fn extension_host_request(
                     .map(|mut child| child.try_wait().ok().flatten().is_some())
                     .unwrap_or(true)
             });
-            if method == "activateWorkspace"
+            if matches!(method.as_str(), "activateWorkspace" | "workspaceFileChanges")
                 && (dead || slot.as_ref().is_none_or(|c| c.root != workspace_root))
             {
                 return Ok(Value::Null);

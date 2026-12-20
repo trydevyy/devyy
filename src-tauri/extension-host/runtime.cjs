@@ -2841,6 +2841,23 @@ module.exports = function installRuntime(api, host) {
           );
         return true;
       },
+      workspaceFileChanges({ created = [], renamed = [], deleted = [] }) {
+        if (created.length)
+          event("workspace.onDidCreateFiles").fire({
+            files: created.map((uri) => Uri.parse(uri)),
+          });
+        if (renamed.length)
+          event("workspace.onDidRenameFiles").fire({
+            files: renamed.map(({ oldUri, newUri }) => ({
+              oldUri: Uri.parse(oldUri),
+              newUri: Uri.parse(newUri),
+            })),
+          });
+        if (deleted.length)
+          event("workspace.onDidDeleteFiles").fire({
+            files: deleted.map((uri) => Uri.parse(uri)),
+          });
+      },
       async fileOperations({ files = [] }) {
         for (const op of files) {
           const revive = (u) => Uri.revive(u);

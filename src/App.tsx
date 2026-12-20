@@ -2911,6 +2911,32 @@ export default function App() {
     setProblems((old) => old.filter((p) => p.path !== path));
     return true;
   }
+  function publishLocalFileChanges(
+    target: Workspace,
+    changes: {
+      created?: string[];
+      renamed?: { oldPath: string; newPath: string }[];
+      deleted?: string[];
+    },
+  ) {
+    if (
+      !native ||
+      target.root === "demo" ||
+      target.remotePath ||
+      target.root !== wsRef.current.root
+    )
+      return;
+    const uri = (path: string) =>
+      fileUri(target.root.replace(/[\\/]$/, "") + "/" + path);
+    void hostRequest("workspaceFileChanges", {
+      created: changes.created?.map(uri),
+      renamed: changes.renamed?.map(({ oldPath, newPath }) => ({
+        oldUri: uri(oldPath),
+        newUri: uri(newPath),
+      })),
+      deleted: changes.deleted?.map(uri),
+    }).catch((error) => log(String(error)));
+  }
   async function newItem(directory: boolean, parent = "") {
     if (!playground && wsRef.current.root === "demo") {
       await openFolder();
@@ -2969,10 +2995,7 @@ export default function App() {
         } else {
           await invoke("create_file", { path, directory });
           if (workspace.root !== wsRef.current.root) return;
-          if (!directory && !workspace.remotePath)
-            void hostRequest("workspaceFilesCreated").catch((error) =>
-              log(String(error)),
-            );
+          publishLocalFileChanges(workspace, { created: [path] });
           // Reveal newly created paths even if this branch is outside the search index.
           const additions = [...parents, path];
           setWorkspace((current) => {
@@ -3005,7 +3028,8 @@ export default function App() {
     newPath: string,
     expectedRoot = wsRef.current.root,
   ) {
-    const root = wsRef.current.root;
+    const target = wsRef.current;
+    const root = target.root;
     if (root !== expectedRoot)
       throw new Error("The workspace changed during the move.");
     if (busyRef.current)
@@ -3038,6 +3062,7 @@ export default function App() {
       throw new Error("Save new files before moving them.");
     if (root !== "demo") await invoke("rename_file", { path, newPath });
     if (root !== wsRef.current.root) return;
+    publishLocalFileChanges(target, { renamed: [{ oldPath: path, newPath }] });
     const replace = (p: string) =>
       p === path
         ? newPath
@@ -3104,7 +3129,8 @@ export default function App() {
 
   async function deleteItems(paths: string[]) {
     if (!paths.length) return;
-    const root = wsRef.current.root;
+    const target = wsRef.current;
+    const root = target.root;
     const directory =
       paths.length === 1 &&
       wsRef.current.files.some(
@@ -3143,7 +3169,10 @@ export default function App() {
             failures.push(`${path} — ${String(error)}`);
           }
         }
-        if (deleted.length && root === wsRef.current.root) await refresh();
+        if (deleted.length && root === wsRef.current.root) {
+          publishLocalFileChanges(target, { deleted });
+          await refresh();
+        }
       }
 
       if (deleted.length && root === wsRef.current.root) {
