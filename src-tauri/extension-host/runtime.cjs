@@ -696,9 +696,19 @@ module.exports = function installRuntime(api, host) {
           range ? cells.slice(range.start, range.end) : [...cells],
         save: () => saveNotebook(notebook),
       };
-      notebookState.set(notebook, { session: ++serial, diskBytes, cells });
+      const state = {
+        session: ++serial,
+        diskBytes,
+        cells,
+        undo: [],
+        redo: [],
+        revisions: new WeakMap(),
+        saved: [],
+      };
+      notebookState.set(notebook, state);
       for (const cell of data?.cells ?? [])
         cells.push(makeNotebookCell(notebook, cell));
+      state.saved = snapshotNotebookCells(state);
       notebookDocuments.set(key, notebook);
       for (const { document } of cells) documentOpened.fire(document);
       event("workspace.onDidOpenNotebookDocument").fire(notebook);
@@ -751,16 +761,55 @@ module.exports = function installRuntime(api, host) {
     documents.delete(document.uri.toString());
     documentClosed.fire(document);
   }
+  function snapshotNotebookCells(state) {
+    return state.cells.map((cell) => [cell, state.revisions.get(cell) ?? 0]);
+  }
+  function updateNotebookDirty(notebook) {
+    const state = notebookState.get(notebook);
+    notebook.isDirty =
+      state.cells.length !== state.saved.length ||
+      state.cells.some((cell, index) => {
+        const [savedCell, revision] = state.saved[index];
+        return (
+          cell !== savedCell || (state.revisions.get(cell) ?? 0) !== revision
+        );
+      });
+  }
+  function notebookHistoryState(notebook) {
+    const state = notebookState.get(notebook);
+    return {
+      dirty: notebook.isDirty,
+      canUndo: state.undo.length > 0,
+      canRedo: state.redo.length > 0,
+    };
+  }
   function publishNotebookStructure(
     notebook,
     contentChanges,
     opened = [],
     closed = [],
+    record = true,
   ) {
+    const state = notebookState.get(notebook);
+    if (record) {
+      state.undo.push(
+        contentChanges.map(({ range, addedCells, removedCells }) => ({
+          range: new api.NotebookRange(range.start, range.end),
+          addedCells: [...addedCells],
+          removedCells: [...removedCells],
+        })),
+      );
+      if (state.undo.length > 100) state.undo.shift();
+      state.redo.length = 0;
+    }
     notebook.version++;
-    notebook.isDirty = true;
+    updateNotebookDirty(notebook);
     for (const cell of closed) closeNotebookCell(cell);
-    for (const { document } of opened) documentOpened.fire(document);
+    for (const { document } of opened) {
+      document.isClosed = false;
+      documents.set(document.uri.toString(), document);
+      documentOpened.fire(document);
+    }
     event("workspace.onDidChangeNotebookDocument").fire({
       notebook,
       contentChanges,
@@ -768,8 +817,46 @@ module.exports = function installRuntime(api, host) {
     });
     emit("notebookStructure", {
       ...notebookIdentity(notebook),
+      ...notebookHistoryState(notebook),
       cells: notebook.getCells().map(notebookCellPreview),
     });
+  }
+  function replayNotebookStructure(notebook, direction) {
+    const state = notebookState.get(notebook);
+    const undoing = direction === "undo";
+    const stack = undoing ? state.undo : state.redo;
+    const transaction = stack.pop();
+    if (!transaction) return null;
+    const changes = undoing
+      ? [...transaction]
+          .reverse()
+          .map(({ range, addedCells, removedCells }) => ({
+            range: new api.NotebookRange(
+              range.start,
+              range.start + addedCells.length,
+            ),
+            addedCells: removedCells,
+            removedCells: addedCells,
+          }))
+      : transaction;
+    const before = new Set(state.cells);
+    for (const { range, addedCells, removedCells } of changes)
+      state.cells.splice(range.start, removedCells.length, ...addedCells);
+    const after = new Set(state.cells);
+    (undoing ? state.redo : state.undo).push(transaction);
+    publishNotebookStructure(
+      notebook,
+      changes,
+      state.cells.filter((cell) => !before.has(cell)),
+      [...before].filter((cell) => !after.has(cell)),
+      false,
+    );
+    const focus =
+      changes
+        .flatMap(({ addedCells }) => addedCells)
+        .find((cell) => after.has(cell)) ??
+      state.cells[Math.min(changes[0].range.start, state.cells.length - 1)];
+    return focus ? notebookCellId(focus) : null;
   }
   function applyNotebookStructureEdits(entries) {
     const plans = [];
@@ -866,7 +953,7 @@ module.exports = function installRuntime(api, host) {
       const { serializer, options, ext } = notebookSerializers.get(
         notebook.notebookType,
       );
-      const version = notebook.version;
+      const saved = snapshotNotebookCells(state);
       const cells = notebook.getCells().map((cell) => ({
         kind: cell.kind,
         languageId: cell.document.languageId,
@@ -905,15 +992,18 @@ module.exports = function installRuntime(api, host) {
       if (notebook.isClosed) return false;
       await api.workspace.fs.writeFile(notebook.uri, bytes);
       state.diskBytes = Buffer.from(bytes);
-      if (notebook.version === version) {
-        notebook.isDirty = false;
-        for (const { document } of notebook.getCells())
-          if (document.isDirty)
-            updateDocument(
-              { uri: document.uri.toString(), isDirty: false },
-              "save",
-            );
-      }
+      state.saved = saved;
+      updateNotebookDirty(notebook);
+      for (const [cell, revision] of saved)
+        if (
+          !cell.document.isClosed &&
+          cell.document.isDirty &&
+          (state.revisions.get(cell) ?? 0) === revision
+        )
+          updateDocument(
+            { uri: cell.document.uri.toString(), isDirty: false },
+            "save",
+          );
       event("workspace.onDidSaveNotebookDocument").fire(notebook);
       emit("notebookState", {
         ...notebookIdentity(notebook),
@@ -999,7 +1089,11 @@ module.exports = function installRuntime(api, host) {
     const notebook = cell.notebook;
     if (!notebook || notebook.isClosed || cell.document?.isClosed) return;
     notebook.version++;
-    if (persisted) notebook.isDirty = true;
+    if (persisted) {
+      const { revisions } = notebookState.get(notebook);
+      revisions.set(cell, (revisions.get(cell) ?? 0) + 1);
+      notebook.isDirty = true;
+    }
     event("workspace.onDidChangeNotebookDocument").fire({
       notebook,
       contentChanges: [],
@@ -1040,7 +1134,7 @@ module.exports = function installRuntime(api, host) {
     ...notebookIdentity(notebook),
     notebookType: notebook.notebookType,
     label: path.basename(notebook.uri.path),
-    dirty: notebook.isDirty,
+    ...notebookHistoryState(notebook),
     canSave: canSaveNotebook(notebook),
     runnable: !!notebookControllerFor(notebook),
     cells: notebook.getCells().map(notebookCellPreview),
@@ -3927,6 +4021,12 @@ module.exports = function installRuntime(api, host) {
       notebookStructure({ uri, session, edit }) {
         const notebook = requireNotebook(uri, session);
         const { cells } = notebookState.get(notebook);
+        const result = (focusId) => ({
+          focusId,
+          ...notebookHistoryState(notebook),
+        });
+        if (edit.kind === "undo" || edit.kind === "redo")
+          return result(replayNotebookStructure(notebook, edit.kind));
         if (edit.kind === "insert" && [1, 2].includes(edit.cellKind)) {
           const anchor =
             edit.after === undefined
@@ -3958,14 +4058,14 @@ module.exports = function installRuntime(api, host) {
             ],
             [cell],
           );
-          return notebookCellId(cell);
+          return result(notebookCellId(cell));
         }
         if (edit.kind === "move" && [-1, 1].includes(edit.direction)) {
           const cell = findNotebookCell(notebook, edit.id);
           if (!cell) throw new Error("The moved cell is no longer open.");
           const from = cell.index;
           const to = from + edit.direction;
-          if (to < 0 || to >= cells.length) return null;
+          if (to < 0 || to >= cells.length) return result(null);
           cells.splice(from, 1);
           cells.splice(to, 0, cell);
           publishNotebookStructure(notebook, [
@@ -3980,7 +4080,7 @@ module.exports = function installRuntime(api, host) {
               removedCells: [],
             },
           ]);
-          return notebookCellId(cell);
+          return result(notebookCellId(cell));
         }
         throw new Error("Invalid notebook structure edit.");
       },

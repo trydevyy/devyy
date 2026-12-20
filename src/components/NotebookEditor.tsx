@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -63,11 +64,16 @@ export default function NotebookEditor({
   const [focusCell, setFocusCell] = useState<string | null>(null);
   const currentCell = useRef<string>(undefined);
   const inputs = useRef(new Map<string, HTMLTextAreaElement>());
+  const addCode = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (!focusCell) return;
-    const input = inputs.current.get(focusCell);
-    if (!input) return;
-    input.focus();
+    if (focusCell === null) return;
+    const target = focusCell
+      ? inputs.current.get(focusCell)
+      : notebook.cells.length === 0
+        ? addCode.current
+        : null;
+    if (!target) return;
+    target.focus();
     setFocusCell(null);
   }, [focusCell, notebook.cells]);
   async function change(edit: NotebookStructureEdit) {
@@ -75,6 +81,7 @@ export default function NotebookEditor({
     try {
       const id = await onStructure(edit);
       if (id) setFocusCell(id);
+      else if (edit.kind === "undo" || edit.kind === "redo") setFocusCell("");
     } finally {
       setChanging(false);
     }
@@ -97,13 +104,32 @@ export default function NotebookEditor({
         <div
           className="notebook-actions"
           role="group"
-          aria-label="Insert cells"
+          aria-label="Notebook cell controls"
         >
-          <button type="button" disabled={changing} onClick={() => add(2)}>
+          <button
+            ref={addCode}
+            type="button"
+            disabled={changing}
+            onClick={() => add(2)}
+          >
             Add code cell
           </button>
           <button type="button" disabled={changing} onClick={() => add(1)}>
             Add Markdown cell
+          </button>
+          <button
+            type="button"
+            disabled={changing || !notebook.canUndo}
+            onClick={() => void change({ kind: "undo" })}
+          >
+            Undo cell change
+          </button>
+          <button
+            type="button"
+            disabled={changing || !notebook.canRedo}
+            onClick={() => void change({ kind: "redo" })}
+          >
+            Redo cell change
           </button>
         </div>
       )}
@@ -179,4 +205,3 @@ export default function NotebookEditor({
     </section>
   );
 }
-import { useLayoutEffect, useRef, useState } from "react";

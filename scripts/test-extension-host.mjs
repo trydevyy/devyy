@@ -3387,7 +3387,7 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     { activationEvents: ["*"] },
     `
     const v = require('vscode');
-    let captured, initialCell;
+    let captured, initialCell, replacedCell;
     const events = [];
     const edits = [];
     const structuralChanges = [];
@@ -3443,7 +3443,21 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         if (invalid) edits.push(v.NotebookEdit.deleteCells(new v.NotebookRange(40, 41)));
         edit.set(doc.uri, edits);
         const applied = await v.workspace.applyEdit(edit);
+        if (applied) replacedCell = cell;
         return {applied, index: cell.index, closed: cell.document.isClosed};
+      });
+      v.commands.registerCommand('tabs.restored', () => ({
+        sameCell: replacedCell.notebook.cellAt(0) === replacedCell,
+        sameDocument: v.workspace.textDocuments.includes(replacedCell.document),
+        closed: replacedCell.document.isClosed,
+      }));
+      v.commands.registerCommand('tabs.insertPair', async () => {
+        const doc = initialCell.notebook;
+        const edit = new v.WorkspaceEdit();
+        edit.set(doc.uri, [0, doc.cellCount].map(index => v.NotebookEdit.insertCells(index, [
+          new v.NotebookCellData(v.NotebookCellKind.Markup, String(index), 'markdown'),
+        ])));
+        return v.workspace.applyEdit(edit);
       });
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
@@ -3594,10 +3608,11 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   assert.equal(await f.request("notebookSave", identity), true);
 
   const beforeMove = await command("tabs.structure");
-  const inserted = await f.request("notebookStructure", {
+  const insertion = await f.request("notebookStructure", {
     ...identity,
     edit: { kind: "insert", after: firstId, cellKind: 1 },
   });
+  const inserted = insertion.focusId;
   assert.notEqual(inserted, firstId);
   await f.request("notebookStructure", {
     ...identity,
@@ -3614,6 +3629,37 @@ test("notebook and diff tabs expose their resources and close targets", async (t
       [0, 0, 1, 0],
     ],
   });
+  const history = (kind) =>
+    f.request("notebookStructure", { ...identity, edit: { kind } });
+  const cellsInWorkbench = () =>
+    f.events.findLast(({ event }) => event === "notebookStructure").payload
+      .cells;
+  assert.equal((await history("undo")).dirty, true);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    [firstId, inserted],
+  );
+  await f.request("notebookEdit", {
+    ...identity,
+    cells: [{ id: inserted, text: "# Reordered" }],
+  });
+  assert.deepEqual(await history("undo"), {
+    focusId: firstId,
+    dirty: false,
+    canUndo: false,
+    canRedo: true,
+  });
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    [firstId],
+  );
+  assert.equal((await history("redo")).focusId, inserted);
+  assert.equal(cellsInWorkbench()[1].text, "# Reordered");
+  assert.equal((await history("redo")).canRedo, false);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    [inserted, firstId],
+  );
   assert.equal(await command("tabs.insert", [99]), false);
   assert.equal(await command("tabs.insert", [0]), true);
   assert.deepEqual(await command("tabs.replace", [0, null, true]), {
@@ -3626,7 +3672,7 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   ).payload.cells;
   assert.deepEqual(
     reordered.map(({ text }) => text),
-    ["from extension", "", "unsaved draft"],
+    ["from extension", "# Reordered", "unsaved draft"],
   );
   assert.equal(reordered[2].id, firstId);
   assert.deepEqual(reordered[2].outputs, output.outputs);
@@ -3649,7 +3695,43 @@ test("notebook and diff tabs expose their resources and close targets", async (t
     index: -1,
     closed: true,
   });
+  assert.equal((await history("undo")).canRedo, true);
+  assert.equal(cellsInWorkbench()[0].text, "replacement");
+  assert.deepEqual(await command("tabs.restored"), {
+    sameCell: true,
+    sameDocument: true,
+    closed: false,
+  });
+  assert.equal((await history("redo")).canRedo, false);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    [inserted, firstId],
+  );
+  await history("undo");
+  assert.equal(
+    await command("tabs.replace", [0, "new branch", false]).then(
+      ({ applied }) => applied,
+    ),
+    true,
+  );
+  assert.equal((await history("redo")).focusId, null);
+  assert.equal(cellsInWorkbench()[0].text, "new branch");
   assert.equal(await f.request("notebookSave", identity), true);
+  const savedOrder = cellsInWorkbench().map(({ id }) => id);
+  assert.equal(await command("tabs.insertPair"), true);
+  const expandedOrder = cellsInWorkbench().map(({ id }) => id);
+  assert.equal(expandedOrder.length, savedOrder.length + 2);
+  assert.equal((await history("undo")).dirty, false);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    savedOrder,
+  );
+  assert.equal((await history("redo")).dirty, true);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    expandedOrder,
+  );
+  await history("undo");
 
   const diff = command("tabs.diff", [left, right]);
   const diffRequest = await next("diff");

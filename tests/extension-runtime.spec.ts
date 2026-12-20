@@ -24,7 +24,7 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
     const handlers = new Map<string, number>();
     const completed: number[] = [];
     const requests: { method: string; params: Record<string, unknown> }[] = [];
-    const cells = [
+    let cells = [
       {
         id: "initial-cell",
         kind: 2,
@@ -32,6 +32,9 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
         text: "print('notebook')",
       },
     ];
+    let savedOrder = cells.map(({ id }) => id).join(",");
+    const undoCells: (typeof cells)[] = [];
+    const redoCells: (typeof cells)[] = [];
     const emit = (event: string, payload: unknown) =>
       callbacks.get(handlers.get(event)!)?.({ event, id: 1, payload });
     const hostEvent = (event: string, payload: unknown) =>
@@ -183,6 +186,13 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
             }
             if (method === "notebookEdit") {
               await new Promise((resolve) => setTimeout(resolve, 100));
+              for (const { id, text } of params.cells as {
+                id: string;
+                text: string;
+              }[]) {
+                const cell = cells.find((item) => item.id === id);
+                if (cell) cell.text = text;
+              }
               return true;
             }
             if (method === "notebookRun") {
@@ -214,8 +224,21 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               const { uri, session } = params;
               const edit = params.edit as
                 | { kind: "insert"; after?: string; cellKind: number }
-                | { kind: "move"; id: string; direction: number };
-              let id: string;
+                | { kind: "move"; id: string; direction: number }
+                | { kind: "undo" | "redo" };
+              let id: string | null = null;
+              if (edit.kind === "undo" || edit.kind === "redo") {
+                const undoing = edit.kind === "undo";
+                const next = (undoing ? undoCells : redoCells).pop();
+                if (next) {
+                  (undoing ? redoCells : undoCells).push(cells);
+                  cells = next;
+                  id = cells[0]?.id ?? null;
+                }
+              } else {
+                undoCells.push([...cells]);
+                redoCells.length = 0;
+              }
               if (edit.kind === "insert") {
                 id = "inserted-" + cells.length;
                 const index = edit.after
@@ -227,16 +250,27 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
                   languageId: edit.cellKind === 1 ? "markdown" : "python",
                   text: "",
                 });
-              } else {
+              } else if (edit.kind === "move") {
                 id = edit.id;
                 const index = cells.findIndex((cell) => cell.id === id);
                 const [cell] = cells.splice(index, 1);
                 cells.splice(index + edit.direction, 0, cell);
               }
-              hostEvent("notebookStructure", { uri, session, cells });
-              return id;
+              const history = {
+                dirty: cells.map(({ id }) => id).join(",") !== savedOrder,
+                canUndo: undoCells.length > 0,
+                canRedo: redoCells.length > 0,
+              };
+              hostEvent("notebookStructure", {
+                uri,
+                session,
+                cells,
+                ...history,
+              });
+              return { focusId: id, ...history };
             }
             if (method === "notebookSave") {
+              savedOrder = cells.map(({ id }) => id).join(",");
               hostEvent("notebookState", { ...params, dirty: false });
               return true;
             }
@@ -697,6 +731,32 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect(
     notebookEditor.getByRole("textbox", { name: "Cell 3 source" }),
   ).toHaveValue("print('edited')");
+  const undoCell = notebookEditor.getByRole("button", {
+    name: "Undo cell change",
+  });
+  const redoCell = notebookEditor.getByRole("button", {
+    name: "Redo cell change",
+  });
+  await notebookEditor
+    .getByRole("button", { name: "Add code cell" })
+    .press(`${mod}+z`);
+  await expect(notebookEditor.getByRole("textbox")).toHaveCount(2);
+  await expect(source).toHaveValue("# Inserted above");
+  await undoCell.click();
+  await expect(source).toHaveValue("print('edited')");
+  await undoCell.click();
+  await expect(notebookEditor.getByRole("textbox")).toHaveCount(1);
+  await expect(undoCell).toBeDisabled();
+  await expect.poll(latestEditorState).toMatchObject({
+    notebookTabs: [{ key: notebookKey, isDirty: false }],
+  });
+  await redoCell.click();
+  await expect(second).toHaveValue("# Inserted above");
+  await redoCell.click();
+  await expect(source).toHaveValue("# Inserted above");
+  await redoCell.click();
+  await expect(notebookEditor.getByRole("textbox")).toHaveCount(3);
+  await expect(redoCell).toBeDisabled();
   await second.press(`${mod}+s`);
   await expect.poll(latestEditorState).toMatchObject({
     notebookTabs: [{ key: notebookKey, isDirty: false }],

@@ -32,6 +32,8 @@ export interface NotebookPreview {
   label: string;
   dirty?: boolean;
   canSave?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   runnable?: boolean;
   offline?: boolean;
   cells: NotebookCellPreview[];
@@ -46,7 +48,14 @@ export interface NotebookCellPreview {
 }
 export type NotebookStructureEdit =
   | { kind: "insert"; after?: string; cellKind: 1 | 2 }
-  | { kind: "move"; id: string; direction: -1 | 1 };
+  | { kind: "move"; id: string; direction: -1 | 1 }
+  | { kind: "undo" | "redo" };
+export interface NotebookStructureResult {
+  focusId: string | null;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+}
 export interface Tab {
   path: string;
   extensionUri?: string;

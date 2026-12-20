@@ -219,6 +219,7 @@ import {
   type NotebookPreview,
   type NotebookCellPreview,
   type NotebookStructureEdit,
+  type NotebookStructureResult,
   type Workspace,
 } from "./lib/types";
 import {
@@ -2103,10 +2104,20 @@ export default function App() {
         message.event === "notebookState" ||
         message.event === "notebookStructure"
       ) {
-        const { uri, session, id, cells, dirty, runnable, outputs, running } =
-          payload as Partial<
-            NotebookPreview & Pick<NotebookCellPreview, "outputs" | "running">
-          > & { id?: string };
+        const {
+          uri,
+          session,
+          id,
+          cells,
+          dirty,
+          canUndo,
+          canRedo,
+          runnable,
+          outputs,
+          running,
+        } = payload as Partial<
+          NotebookPreview & Pick<NotebookCellPreview, "outputs" | "running">
+        > & { id?: string };
         const tab = tabsRef.current.find(
           (item) =>
             item.notebook?.uri === uri &&
@@ -2126,11 +2137,12 @@ export default function App() {
           }
           updateNotebookTab(tab.path, {
             ...tab.notebook,
-            dirty: cells
-              ? true
-              : dirty === false && !canMarkClean
+            dirty:
+              dirty === false && !canMarkClean
                 ? tab.notebook.dirty
-                : (dirty ?? tab.notebook.dirty),
+                : (dirty ?? (cells ? true : tab.notebook.dirty)),
+            canUndo: canUndo ?? tab.notebook.canUndo,
+            canRedo: canRedo ?? tab.notebook.canRedo,
             runnable: runnable ?? tab.notebook.runnable,
             cells:
               cells && existingCells
@@ -3349,23 +3361,29 @@ export default function App() {
     const operation = (async () => {
       try {
         await flushNotebookEdits(tab);
-        const id = await hostRequest<string | null>("notebookStructure", {
-          uri,
-          session,
-          edit,
-        });
+        const result = await hostRequest<NotebookStructureResult>(
+          "notebookStructure",
+          {
+            uri,
+            session,
+            edit,
+          },
+        );
         const current = tabsRef.current.find(
           (item) => item.path === path,
         )?.notebook;
-        if (
-          id &&
-          current &&
-          current.session === session &&
-          !current.offline &&
-          !current.dirty
-        )
-          updateNotebookTab(path, { ...current, dirty: true });
-        return id;
+        if (current && current.session === session && !current.offline) {
+          const lane = notebookEdits.current.get(path);
+          updateNotebookTab(path, {
+            ...current,
+            dirty:
+              result.dirty ||
+              (lane?.sending || lane?.pending.size ? current.dirty : false),
+            canUndo: result.canUndo,
+            canRedo: result.canRedo,
+          });
+        }
+        return result.focusId;
       } catch (error) {
         notify(error);
         return null;
@@ -4692,6 +4710,8 @@ export default function App() {
     undo: () => {
       if (document.activeElement?.matches("input,textarea"))
         document.execCommand("undo");
+      else if (!diffActive && tab?.notebook)
+        void changeNotebookStructure(tab.path, { kind: "undo" });
       else {
         const view = activeEditorView();
         if (view) undo(view);
@@ -4700,6 +4720,8 @@ export default function App() {
     redo: () => {
       if (document.activeElement?.matches("input,textarea"))
         document.execCommand("redo");
+      else if (!diffActive && tab?.notebook)
+        void changeNotebookStructure(tab.path, { kind: "redo" });
       else {
         const view = activeEditorView();
         if (view) redo(view);
@@ -4871,7 +4893,8 @@ export default function App() {
       if (
         !fromMenu &&
         ["undo", "redo"].includes(id) &&
-        !target.closest(".code-editor,.diff-editor")
+        !target.closest(".code-editor,.diff-editor") &&
+        !(target.closest(".notebook-editor") && !target.closest("textarea"))
       )
         return false;
       if (
