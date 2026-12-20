@@ -22,6 +22,7 @@
 - Edit notebook cell source and save file-backed notebooks through their extension serializer. Extension notebook controllers can run cells and update text, error, JSON, Markdown, sanitized HTML, and raster image outputs.
 - Insert code and Markdown cells and move them up or down. Moves preserve the cell document and its outputs. Extensions receive notebook structure events and can apply notebook-only workspace edits to insert, replace, or delete cells.
 - Undo and redo notebook structural changes from the notebook toolbar or the Edit commands. Restoring a cell preserves its document and outputs. Undoing back to the saved cell order clears the unsaved indicator when there are no other cell edits.
+- Extensions can combine notebook structure changes, cell source edits, and ordinary text edits in one workspace edit. Invalid ranges and stale editor buffers are rejected before changes are applied.
 
 ## v0.5.0 (2026-12-20)
 

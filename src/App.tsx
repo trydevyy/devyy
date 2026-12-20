@@ -2683,6 +2683,20 @@ export default function App() {
         return { key, viewColumn: beside ? 2 : 1 };
       }
       case "applyEdit": {
+        const root = wsRef.current.root;
+        const findNotebookTab = (uri: string) =>
+          tabsRef.current.find(
+            ({ notebook }) => notebook?.uri === uri && !notebook.offline,
+          );
+        const notebookTargets = (
+          (p.notebookTargets ?? []) as {
+            uri: string;
+            session: number;
+          }[]
+        ).map((target) => ({
+          ...target,
+          wasOpen: !!findNotebookTab(target.uri),
+        }));
         const changes = p.documents as {
           uri: string;
           textBefore?: string;
@@ -2692,6 +2706,7 @@ export default function App() {
               end: { line: number; character: number };
             };
             newText: string;
+            snippet?: string | { value: string };
             newEol?: number;
           }[];
         }[];
@@ -2728,6 +2743,8 @@ export default function App() {
           const offsetAt = (position: { line: number; character: number }) => {
             const lines = text.split("\n");
             if (
+              !Number.isInteger(position.line) ||
+              !Number.isInteger(position.character) ||
               position.line < 0 ||
               position.line >= lines.length ||
               position.character < 0 ||
@@ -2747,7 +2764,9 @@ export default function App() {
             .map((e, index) => ({
               from: offsetAt(e.range.start),
               to: offsetAt(e.range.end),
-              text: e.newText,
+              text:
+                e.newText ??
+                (typeof e.snippet === "string" ? e.snippet : e.snippet?.value),
               index,
             }))
             .sort(
@@ -2756,7 +2775,11 @@ export default function App() {
           let result = text,
             previous = text.length + 1;
           for (const edit of edits) {
-            if (edit.to > previous || edit.to < edit.from)
+            if (
+              edit.to > previous ||
+              edit.to < edit.from ||
+              typeof edit.text !== "string"
+            )
               throw Error("Extension edits overlap");
             result =
               result.slice(0, edit.from) + edit.text + result.slice(edit.to);
@@ -2766,6 +2789,60 @@ export default function App() {
           if (eol) result = result.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
           prepared.push({ tab, text: result });
         }
+        const notebookEdits = (p.notebookEdits ?? []) as {
+          uri: string;
+          session: number;
+          id: string;
+          textBefore: string;
+          text?: string;
+        }[];
+        const notebookChanges = new Map<string, NotebookPreview>();
+        for (const { uri, session, wasOpen } of notebookTargets) {
+          const tab = findNotebookTab(uri);
+          if (!tab?.notebook) {
+            if (wasOpen) return false;
+            continue;
+          }
+          if (tab.notebook.session !== session) return false;
+          notebookChanges.set(tab.path, { ...tab.notebook, dirty: true });
+        }
+        for (const change of notebookEdits) {
+          const tab = findNotebookTab(change.uri);
+          if (!tab?.notebook) continue;
+          if (
+            tab.notebook.session !== change.session ||
+            tab.notebook.cells.find(({ id }) => id === change.id)?.text !==
+              change.textBefore
+          )
+            return false;
+          const text = change.text;
+          if (text === undefined || text === change.textBefore) continue;
+          const notebook = notebookChanges.get(tab.path) ?? tab.notebook;
+          notebookChanges.set(tab.path, {
+            ...notebook,
+            dirty: true,
+            cells: notebook.cells.map((cell) =>
+              cell.id === change.id ? { ...cell, text } : cell,
+            ),
+          });
+        }
+        if (
+          root !== wsRef.current.root ||
+          new Set(prepared.map(({ tab }) => tab.path)).size !==
+            prepared.length ||
+          prepared.some(({ tab }) => {
+            const current = tabsRef.current.find(
+              (item) => item.path === tab.path,
+            );
+            return (
+              !current ||
+              current.readOnly ||
+              current.content !== tab.content ||
+              current.extensionUri !== tab.extensionUri
+            );
+          })
+        )
+          return false;
         for (const { tab, text } of prepared) {
           const view = views.current.get(tab.path);
           if (view)
@@ -2778,6 +2855,8 @@ export default function App() {
           const change = prepared.find((p) => p.tab.path === tab.path);
           return change ? { ...tab, content: change.text } : tab;
         });
+        for (const [path, notebook] of notebookChanges)
+          updateNotebookTab(path, notebook);
         if (p.files) await hostRequest("fileOperations", { files: p.files });
         publishExtensionState.current();
         return true;

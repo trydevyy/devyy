@@ -761,6 +761,74 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect.poll(latestEditorState).toMatchObject({
     notebookTabs: [{ key: notebookKey, isDirty: false }],
   });
+  await workbenchRequest("showDocument", {
+    uri: "memory:/mixed.txt",
+    text: "original",
+  });
+  const mixedText = page.locator(
+    '.editor-document[data-path="memory:/mixed.txt"] .cm-content',
+  );
+  await expect(mixedText).toHaveText("original");
+  const mixed = {
+    notebookTargets: [{ uri: notebook.uri, session: notebook.session }],
+    documents: [
+      {
+        uri: "memory:/mixed.txt",
+        textBefore: "original",
+        edits: [
+          {
+            range: {
+              start: { line: 0, character: 0 },
+              end: { line: 0, character: 8 },
+            },
+            newText: "updated",
+          },
+        ],
+      },
+    ],
+    notebookEdits: [
+      {
+        uri: notebook.uri,
+        session: notebook.session,
+        id: "initial-cell",
+        textBefore: "stale",
+        text: "updated cell",
+      },
+    ],
+  };
+  await workbenchRequest("applyEdit", mixed);
+  const editResponse = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            runtimeRequests: {
+              method: string;
+              params: { id?: string; result?: boolean };
+            }[];
+          }
+        ).runtimeRequests
+          .filter(
+            ({ method, params }) =>
+              method === "workbenchResponse" &&
+              params.id === "fixture.applyEdit",
+          )
+          .at(-1)?.params.result,
+    );
+  await expect.poll(editResponse).toBe(false);
+  await expect(mixedText).toHaveText("original");
+  mixed.notebookEdits[0].textBefore = "print('edited')";
+  await workbenchRequest("applyEdit", mixed);
+  await expect.poll(editResponse).toBe(true);
+  await expect(mixedText).toHaveText("updated");
+  await page.getByRole("tab", { name: "sample.cells" }).click();
+  await expect(
+    notebookEditor.getByRole("textbox", { name: "Cell 3 source" }),
+  ).toHaveValue("updated cell");
+  await source.press(`${mod}+s`);
+  await expect.poll(latestEditorState).toMatchObject({
+    notebookTabs: [{ key: notebookKey, isDirty: false }],
+  });
   const modified = "file:///modified.cells";
   await workbenchRequest("diff", {
     original: { uri: notebook.uri, text: "old cell" },

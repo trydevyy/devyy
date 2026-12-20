@@ -3459,6 +3459,18 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         ])));
         return v.workspace.applyEdit(edit);
       });
+      v.commands.registerCommand('tabs.mixed', async invalid => {
+        const doc = initialCell.notebook;
+        const edit = new v.WorkspaceEdit();
+        edit.set(doc.uri, [v.NotebookEdit.insertCells(invalid ? 99 : 0, [
+          new v.NotebookCellData(v.NotebookCellKind.Markup, 'mixed insertion', 'markdown'),
+        ])]);
+        edit.insert(initialCell.document.uri, new v.Position(0, 0), 'cell: ');
+        edit.insert(v.Uri.parse('memory:/mixed.txt'), new v.Position(0, 0), 'file: ');
+        return v.workspace.applyEdit(edit);
+      });
+      v.commands.registerCommand('tabs.cellSources', () =>
+        initialCell.notebook.getCells().map(cell => cell.document.getText()));
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
         const input = tab?.input;
@@ -3733,6 +3745,53 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   );
   await history("undo");
 
+  const textUri = "memory:/mixed.txt";
+  await report({
+    documents: [{ uri: textUri, text: "original" }],
+    notebookTabs: [tab],
+    activeTabKey: tab.key,
+  });
+  assert.equal(await command("tabs.mixed", [true]), false);
+  assert.ok(
+    !f.events.some(
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "applyEdit",
+    ),
+  );
+  const rejected = command("tabs.mixed");
+  const rejection = await next("applyEdit");
+  assert.equal(rejection.params.documents[0].textBefore, "original");
+  assert.equal(rejection.params.notebookEdits[0].id, firstId);
+  assert.equal(rejection.params.notebookEdits[0].text, "cell: unsaved draft");
+  await reply(rejection, false);
+  assert.equal(await rejected, false);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    savedOrder,
+  );
+  assert.equal(await command("tabs.read", [textUri]), "original");
+  const mixed = command("tabs.mixed");
+  const mixedRequest = await next("applyEdit", rejection.id);
+  const typedDuringApply = f.request("notebookEdit", {
+    ...identity,
+    cells: [{ id: inserted, text: "queued draft" }],
+  });
+  assert.ok((await command("tabs.cellSources")).includes("# Reordered"));
+  await reply(mixedRequest, true);
+  assert.equal(await mixed, true);
+  assert.equal(await typedDuringApply, true);
+  assert.ok((await command("tabs.cellSources")).includes("queued draft"));
+  assert.equal(await command("tabs.read", [textUri]), "file: original");
+  assert.equal(cellsInWorkbench()[0].text, "mixed insertion");
+  assert.equal(
+    cellsInWorkbench().find(({ id }) => id === firstId).text,
+    "cell: unsaved draft",
+  );
+  await history("undo");
+
+  await f.request("notebookSave", identity);
+  await report({ notebookTabs: [tab], activeTabKey: tab.key });
+  await command("tabs.inspect");
   const diff = command("tabs.diff", [left, right]);
   const diffRequest = await next("diff");
   assert.equal(diffRequest.params.notebookType, "fixture-cells");

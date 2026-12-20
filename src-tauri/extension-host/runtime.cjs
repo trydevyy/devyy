@@ -130,6 +130,7 @@ module.exports = function installRuntime(api, host) {
   const watcherDisposables = new Set();
   const editorModels = new Map();
   const notebookDocuments = new Map();
+  const notebookCellsByDocument = new WeakMap();
   const notebookState = new WeakMap();
   const openingNotebooks = new Map();
   const notebookEditors = new Map();
@@ -738,7 +739,7 @@ module.exports = function installRuntime(api, host) {
       false,
     );
     document.save = notebook.save;
-    return {
+    const cell = {
       ...data,
       notebook,
       document,
@@ -746,6 +747,8 @@ module.exports = function installRuntime(api, host) {
         return notebookState.get(notebook).cells.indexOf(this);
       },
     };
+    notebookCellsByDocument.set(document, cell);
+    return cell;
   }
   const notebookCellId = (cell) => cell.document.uri.fragment;
   const findNotebookCell = (notebook, id) =>
@@ -789,6 +792,7 @@ module.exports = function installRuntime(api, host) {
     opened = [],
     closed = [],
     record = true,
+    cellChanges = [],
   ) {
     const state = notebookState.get(notebook);
     if (record) {
@@ -813,7 +817,7 @@ module.exports = function installRuntime(api, host) {
     event("workspace.onDidChangeNotebookDocument").fire({
       notebook,
       contentChanges,
-      cellChanges: [],
+      cellChanges,
     });
     emit("notebookStructure", {
       ...notebookIdentity(notebook),
@@ -858,7 +862,7 @@ module.exports = function installRuntime(api, host) {
       state.cells[Math.min(changes[0].range.start, state.cells.length - 1)];
     return focus ? notebookCellId(focus) : null;
   }
-  function applyNotebookStructureEdits(entries) {
+  function prepareNotebookStructures(entries) {
     const plans = [];
     for (const [uri, edits] of entries) {
       const notebook = notebookDocuments.get(uri.toString());
@@ -871,7 +875,7 @@ module.exports = function installRuntime(api, host) {
             !(edit.range instanceof api.NotebookRange),
         )
       )
-        return false;
+        return null;
       const ordered = edits
         .map((edit, order) => ({ edit, order }))
         .sort(
@@ -899,15 +903,22 @@ module.exports = function installRuntime(api, host) {
               typeof cell.languageId !== "string",
           )
         )
-          return false;
+          return null;
         end = range.start;
       }
       plans.push({ notebook, ordered });
     }
-    const transactions = [];
+    return plans;
+  }
+  function commitNotebookWorkspaceEdit(plans, sources) {
+    const transactions = new Map();
+    const transactionFor = (notebook) => {
+      if (!transactions.has(notebook))
+        transactions.set(notebook, { contentChanges: [], cellChanges: [] });
+      return transactions.get(notebook);
+    };
     for (const { notebook, ordered } of plans) {
       const { cells } = notebookState.get(notebook);
-      const contentChanges = [];
       for (const {
         edit: { range, newCells },
       } of ordered) {
@@ -920,19 +931,188 @@ module.exports = function installRuntime(api, host) {
           range.end - range.start,
           ...addedCells,
         );
-        contentChanges.push({ range, addedCells, removedCells });
+        transactionFor(notebook).contentChanges.push({
+          range,
+          addedCells,
+          removedCells,
+        });
       }
-      if (contentChanges.length)
-        transactions.push({ notebook, contentChanges });
     }
-    for (const { notebook, contentChanges } of transactions)
+    for (const { cell, textBefore, text, changes } of sources) {
+      if (text === textBefore) continue;
+      const { notebook, document } = cell;
+      const { revisions } = notebookState.get(notebook);
+      revisions.set(cell, (revisions.get(cell) ?? 0) + 1);
+      notebook.isDirty = true;
+      updateDocument({
+        uri: document.uri.toString(),
+        text,
+        isDirty: true,
+        incremental: { before: textBefore, transactions: [{ changes }] },
+      });
+      transactionFor(notebook).cellChanges.push({ cell, document });
+    }
+    for (const [notebook, { contentChanges, cellChanges }] of transactions)
       publishNotebookStructure(
         notebook,
         contentChanges,
         contentChanges.flatMap(({ addedCells }) => addedCells),
         contentChanges.flatMap(({ removedCells }) => removedCells),
+        contentChanges.length > 0,
+        cellChanges,
       );
-    return true;
+  }
+  function prepareNotebookSource(cell, edits) {
+    const { document } = cell;
+    const textBefore = document.getText();
+    const changes = [];
+    for (const edit of edits) {
+      if (edit.range) {
+        const { start, end } = edit.range;
+        const valid = [start, end].every((position) => {
+          if (
+            !Number.isInteger(position?.line) ||
+            !Number.isInteger(position?.character)
+          )
+            return false;
+          const checked = document.validatePosition(position);
+          return (
+            position.line === checked.line &&
+            position.character === checked.character
+          );
+        });
+        const text = edit.newText ?? edit.snippet?.value ?? edit.snippet;
+        if (!valid || typeof text !== "string") return null;
+        changes.push({
+          from: document.offsetAt(start),
+          to: document.offsetAt(end),
+          text,
+        });
+      } else if (edit.newEol !== 1 && edit.newEol !== 2) {
+        return null;
+      }
+    }
+    const ordered = changes
+      .map((change, index) => ({ ...change, index }))
+      .sort((a, b) => b.from - a.from || b.to - a.to || b.index - a.index);
+    let text = textBefore;
+    let boundary = text.length;
+    for (const { from, to, text: insert } of ordered) {
+      if (from > to || to > boundary) return null;
+      text = text.slice(0, from) + insert + text.slice(to);
+      boundary = from;
+    }
+    const eol = edits.find((edit) => edit.newEol)?.newEol;
+    if (eol) text = text.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
+    return { cell, textBefore, text, changes };
+  }
+  async function applyMixedNotebookEdit(entries) {
+    const structures = [];
+    const sources = [];
+    const textDocuments = [];
+    const notebooks = new Set();
+    for (const [uri, edits] of entries) {
+      const structure = edits.filter(
+        (edit) => edit instanceof api.NotebookEdit,
+      );
+      const text = edits.filter((edit) => !(edit instanceof api.NotebookEdit));
+      const key = uri.toString();
+      if (structure.length) {
+        const notebook = notebookDocuments.get(key);
+        if (!notebook || text.length) return false;
+        structures.push([uri, structure]);
+        notebooks.add(notebook);
+      } else if (uri.scheme === "vscode-notebook-cell") {
+        const cell = notebookCellsByDocument.get(documents.get(key));
+        if (!cell) return false;
+        sources.push({ cell, text });
+        notebooks.add(cell.notebook);
+      } else {
+        textDocuments.push({ uri: key, edits: text });
+      }
+    }
+    if (
+      textDocuments.some(({ uri }) => notebooks.has(notebookDocuments.get(uri)))
+    )
+      return false;
+    const states = [...notebooks].map((notebook) =>
+      notebookState.get(notebook),
+    );
+    // Keep notebook positions stable while the workbench validates text buffers.
+    for (;;) {
+      const pending = states
+        .map((state) => state.workspaceEdit)
+        .filter(Boolean);
+      if (!pending.length) break;
+      await Promise.all(pending);
+    }
+    let release;
+    const completion = new Promise((resolve) => {
+      release = resolve;
+    });
+    for (const state of states) state.workspaceEdit = completion;
+    try {
+      if ([...notebooks].some((notebook) => notebook.isClosed)) return false;
+      const plans = prepareNotebookStructures(structures);
+      if (!plans) return false;
+      const removed = new Set(
+        plans.flatMap(({ notebook, ordered }) =>
+          ordered.flatMap(({ edit: { range } }) => notebook.getCells(range)),
+        ),
+      );
+      const prepared = sources.map(({ cell, text }) =>
+        cell.document.isClosed || removed.has(cell)
+          ? null
+          : prepareNotebookSource(cell, text),
+      );
+      if (prepared.some((source) => !source)) return false;
+      if (textDocuments.length || prepared.length) {
+        const notebookTargets = new Set([
+          ...plans
+            .filter(({ ordered }) =>
+              ordered.some(
+                ({ edit: { range, newCells } }) =>
+                  !range.isEmpty || newCells.length,
+              ),
+            )
+            .map(({ notebook }) => notebook),
+          ...prepared
+            .filter(({ textBefore, text }) => textBefore !== text)
+            .map(({ cell }) => cell.notebook),
+        ]);
+        const notebookEdits = [
+          ...[...removed].map((cell) => ({
+            ...notebookIdentity(cell.notebook),
+            id: notebookCellId(cell),
+            textBefore: cell.document.getText(),
+          })),
+          ...prepared.map(({ cell, textBefore, text }) => ({
+            ...notebookIdentity(cell.notebook),
+            id: notebookCellId(cell),
+            textBefore,
+            text,
+          })),
+        ];
+        const accepted = await applyEdits({
+          documents: textDocuments.map((change) => ({
+            ...change,
+            textBefore: documents.get(change.uri)?.getText(),
+          })),
+          notebookEdits,
+          notebookTargets: [...notebookTargets].map(notebookIdentity),
+        }).catch(() => false);
+        if (!accepted) return false;
+      }
+      commitNotebookWorkspaceEdit(plans, prepared);
+      return true;
+    } finally {
+      for (const notebook of notebooks) {
+        const state = notebookState.get(notebook);
+        state.workspaceEdit = undefined;
+        if (state.closePending) closeUnreportedNotebook(notebook);
+      }
+      release();
+    }
   }
   function canSaveNotebook(notebook) {
     return (
@@ -1183,16 +1363,27 @@ module.exports = function installRuntime(api, host) {
     }
     for (const key of reportedNotebookTabs)
       if (!keys.has(key)) notebookEditors.delete(key);
-    for (const uri of reportedNotebookResources) {
+    const previous = reportedNotebookResources;
+    reportedNotebookResources = resources;
+    for (const uri of previous) {
       const notebook = notebookDocuments.get(uri);
-      if (resources.has(uri) || !notebook) continue;
-      notebookDocuments.delete(uri);
-      notebook.isClosed = true;
-      for (const cell of notebook.getCells()) closeNotebookCell(cell);
-      event("workspace.onDidCloseNotebookDocument").fire(notebook);
+      if (notebook) closeUnreportedNotebook(notebook);
     }
     reportedNotebookTabs = keys;
-    reportedNotebookResources = resources;
+  }
+  function closeUnreportedNotebook(notebook) {
+    const uri = notebook.uri.toString();
+    const state = notebookState.get(notebook);
+    state.closePending = false;
+    if (notebook.isClosed || reportedNotebookResources.has(uri)) return;
+    if (state.workspaceEdit) {
+      state.closePending = true;
+      return;
+    }
+    notebookDocuments.delete(uri);
+    notebook.isClosed = true;
+    for (const cell of notebook.getCells()) closeNotebookCell(cell);
+    event("workspace.onDidCloseNotebookDocument").fire(notebook);
   }
   async function findFiles(include, exclude, max = 10000, token) {
     const root =
@@ -1463,14 +1654,14 @@ module.exports = function installRuntime(api, host) {
     async applyEdit(edit) {
       const entries = edit.entries();
       if (
-        entries.some(([, edits]) =>
-          edits.some((entry) => entry instanceof api.NotebookEdit),
+        entries.some(
+          ([uri, edits]) =>
+            uri.scheme === "vscode-notebook-cell" ||
+            edits.some((entry) => entry instanceof api.NotebookEdit),
         )
       ) {
         await Promise.resolve();
-        return (
-          !edit.fileOperations.length && applyNotebookStructureEdits(entries)
-        );
+        return !edit.fileOperations.length && applyMixedNotebookEdit(entries);
       }
       return applyEdits({
         documents: entries.map(([uri, edits]) => ({
@@ -3999,8 +4190,11 @@ module.exports = function installRuntime(api, host) {
         }
         return null;
       },
-      notebookEdit({ uri, session, cells }) {
+      async notebookEdit({ uri, session, cells }) {
         const notebook = requireNotebook(uri, session);
+        const state = notebookState.get(notebook);
+        while (state.workspaceEdit) await state.workspaceEdit;
+        requireNotebook(uri, session);
         const edits = cells.map(({ id, text }) => {
           const cell = findNotebookCell(notebook, id);
           if (!cell || typeof text !== "string")
@@ -4018,8 +4212,11 @@ module.exports = function installRuntime(api, host) {
         }
         return true;
       },
-      notebookStructure({ uri, session, edit }) {
+      async notebookStructure({ uri, session, edit }) {
         const notebook = requireNotebook(uri, session);
+        const state = notebookState.get(notebook);
+        while (state.workspaceEdit) await state.workspaceEdit;
+        requireNotebook(uri, session);
         const { cells } = notebookState.get(notebook);
         const result = (focusId) => ({
           focusId,
