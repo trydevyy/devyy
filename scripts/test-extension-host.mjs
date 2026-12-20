@@ -61,7 +61,9 @@ async function fixture(t, workbench, isolatedDiscord = false) {
         );
       if (
         value.event === "workbenchRequest" &&
-        value.payload.method === "languageClientRequest" &&
+        (value.payload.method === "languageClientRequest" ||
+          (value.payload.method === "applyEdit" &&
+            value.payload.params.saveId !== undefined)) &&
         workbench
       ) {
         Promise.resolve(workbench(value.payload)).then((result) =>
@@ -1438,6 +1440,110 @@ test("the host reports which extension requested a nonzero process exit", async 
   assert.equal(output.name, ext.id);
   assert.match(output.text, /exited with code 1/);
 });
+
+test("save participants run in order, await edits, and retire repeatedly failing listeners", async (t) => {
+  const changes = [];
+  const f = await fixture(t, ({ params }) => {
+    changes.push(params.documents[0]);
+    return true;
+  });
+  const ext = await f.extension(
+    "save-participants",
+    { activationEvents: ["*"] },
+    `
+    const assert = require('node:assert/strict');
+    const { workspace, commands, Position, TextEdit, TextDocumentSaveReason } = require('vscode');
+    const events = [];
+    exports.activate = ({ subscriptions }) => {
+      const owner = { name: 'first' };
+      workspace.onWillSaveTextDocument(function(event) {
+        assert.equal(this, owner);
+        assert.equal(event.reason, TextDocumentSaveReason.AfterDelay);
+        events.push(['before', event.document.getText()]);
+        event.waitUntil(Promise.resolve([TextEdit.insert(new Position(0, 0), 'first ')]));
+        event.waitUntil(Promise.resolve([TextEdit.insert(new Position(0, 0), 'second ')]));
+        queueMicrotask(() => assert.throws(() => event.waitUntil(Promise.resolve([]))));
+      }, owner, subscriptions);
+      subscriptions.push(
+        workspace.onWillSaveTextDocument(event => {
+          events.push(['failing', event.document.getText()]);
+          event.waitUntil(Promise.reject(new Error('fixture save failure')));
+        }),
+        workspace.onWillSaveTextDocument(event => {
+          events.push(['after', event.document.getText()]);
+          event.waitUntil(Promise.resolve([TextEdit.insert(new Position(0, 0), 'last ')]));
+        }),
+        workspace.onDidSaveTextDocument(document => events.push(['saved', document.getText()])),
+        commands.registerCommand('save.events', () => events),
+      );
+    };
+    `,
+  );
+  const statuses = await f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(statuses[0].status, "active", statuses[0].error);
+  const uri = pathToFileURL(path.join(f.root, "document.txt")).href;
+  for (let attempt = 0; attempt < 4; attempt++)
+    await f.request("documentWillSave", {
+      uri,
+      text: "content",
+      reason: 2,
+      saveId: attempt + 1,
+    });
+  await f.request("documentSaved", { uri, text: "last first second content" });
+  const events = await f.request("command", { id: "save.events" });
+  assert.deepEqual(events.slice(0, 3), [
+    ["before", "content"],
+    ["failing", "first second content"],
+    ["after", "first second content"],
+  ]);
+  assert.equal(events.filter(([name]) => name === "failing").length, 3);
+  assert.deepEqual(events.at(-1), ["saved", "last first second content"]);
+  assert.equal(changes.length, 8);
+  assert.equal(changes[1].textBefore, "first second content");
+});
+
+test(
+  "a stalled save participant exhausts the shared budget without blocking saves",
+  { timeout: 8000 },
+  async (t) => {
+    const f = await fixture(t);
+    const ext = await f.extension(
+      "save-timeout",
+      { activationEvents: ["*"] },
+      `
+    const { workspace, commands } = require('vscode');
+    let remainingCalls = 0;
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(
+        workspace.onWillSaveTextDocument(event => event.waitUntil(new Promise(() => {}))),
+        workspace.onWillSaveTextDocument(() => remainingCalls++),
+        commands.registerCommand('save.remainingCalls', () => remainingCalls),
+      );
+    };
+    `,
+    );
+    const statuses = await f.request("initialize", {
+      extensions: [ext],
+      storageRoot: path.join(f.root, "state"),
+    });
+    assert.equal(statuses[0].status, "active", statuses[0].error);
+    const uri = pathToFileURL(path.join(f.root, "document.txt")).href;
+    await f.request("documentWillSave", { uri, text: "content", reason: 1 });
+    assert.equal(await f.request("command", { id: "save.remainingCalls" }), 0);
+    assert.ok(
+      f.events.some(
+        ({ event, payload }) =>
+          event === "output" &&
+          payload.name === ext.id &&
+          /time budget/.test(payload.text),
+      ),
+    );
+    await f.request("documentSaved", { uri, text: "content" });
+  },
+);
 
 test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
   const f = await fixture(t);

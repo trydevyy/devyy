@@ -119,6 +119,9 @@ impl Client {
             "command" | "resolveView" | "initialize" | "pseudoTerminalOpen" | "pseudoTerminalInput"
         ) {
             rx.recv().map_err(|e| e.to_string())
+        } else if method == "documentWillSave" {
+            rx.recv_timeout(Duration::from_secs(2))
+                .map_err(|e| e.to_string())
         } else {
             rx.recv_timeout(Duration::from_secs(20))
                 .map_err(|e| e.to_string())
@@ -470,6 +473,7 @@ pub async fn extension_host_request(
         "workbenchResponse",
         "editorState",
         "editorViewport",
+        "documentWillSave",
         "documentSaved",
         "readDocument",
         "readConfiguration",
@@ -501,7 +505,7 @@ pub async fn extension_host_request(
                     .map(|mut child| child.try_wait().ok().flatten().is_some())
                     .unwrap_or(true)
             });
-            if matches!(method.as_str(), "activateWorkspace" | "workspaceFileChanges")
+            if matches!(method.as_str(), "activateWorkspace" | "workspaceFileChanges" | "documentWillSave")
                 && (dead || slot.as_ref().is_none_or(|c| c.root != workspace_root))
             {
                 return Ok(Value::Null);

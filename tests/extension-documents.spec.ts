@@ -161,7 +161,110 @@ async function request(
     id,
   );
   expect(response.error).toBeUndefined();
+  return response.result;
 }
+
+test("extension save edits reach the writer and stale edits preserve the new buffer", async ({
+  page,
+}) => {
+  await fixture(page);
+  const uri = "memory:/save.txt";
+  await request(page, "showDocument", {
+    uri,
+    text: "original",
+    readOnly: false,
+  });
+  const editor = page.locator(
+    '.editor-document[data-path="memory:/save.txt"] .cm-content',
+  );
+  await expect(editor).toHaveText("original");
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      releaseSave?: () => void;
+      __TAURI_INTERNALS__: {
+        invoke(
+          command: string,
+          args?: Record<string, unknown>,
+        ): Promise<unknown>;
+      };
+    };
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      const result = await original(command, args);
+      if (
+        command === "extension_host_request" &&
+        args?.method === "documentWillSave"
+      )
+        await new Promise<void>((resolve) => {
+          w.releaseSave = resolve;
+        });
+      return result;
+    };
+  });
+  const records = (method: string) =>
+    page.evaluate((method) => {
+      const w = window as unknown as {
+        apiCalls: { method: string; params: Record<string, unknown> }[];
+      };
+      return w.apiCalls
+        .filter((call) => call.method === method)
+        .map((call) => call.params);
+    }, method);
+  const release = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { releaseSave?: () => void };
+      w.releaseSave?.();
+      delete w.releaseSave;
+    });
+  for (const [index, typed] of ["draft", "another draft"].entries()) {
+    await editor.fill(typed);
+    await editor.press(`${mod}+s`);
+    await expect
+      .poll(() => records("documentWillSave"))
+      .toHaveLength(index + 1);
+    const save = (await records("documentWillSave")).at(-1)!;
+    expect(save).toMatchObject({
+      uri,
+      text: typed,
+      reason: 1,
+      saveId: expect.any(Number),
+    });
+    const expected = index ? "newer typing" : "extension draft";
+    if (index) await editor.fill(expected);
+    const params = {
+      saveId: save.saveId,
+      documents: [
+        {
+          uri,
+          textBefore: typed,
+          edits: [
+            {
+              range: {
+                start: { line: 0, character: 0 },
+                end: { line: 0, character: 0 },
+              },
+              newText: "extension ",
+            },
+          ],
+        },
+      ],
+    };
+    const result = await request(page, "applyEdit", params);
+    expect(result).toBe(index === 0);
+    await release();
+    await expect
+      .poll(() => records("saveVirtualDocument"))
+      .toHaveLength(index + 1);
+    expect((await records("saveVirtualDocument")).at(-1)).toEqual({
+      uri,
+      text: expected,
+    });
+    await expect(editor).toHaveText(expected);
+    params.documents[0].textBefore = expected;
+    expect(await request(page, "applyEdit", params)).toBe(false);
+    await expect(editor).toHaveText(expected);
+  }
+});
 
 test("local Explorer file actions publish extension lifecycle events", async ({
   page,

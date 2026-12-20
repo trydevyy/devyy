@@ -62,14 +62,14 @@ module.exports = function installRuntime(api, host) {
       emit("workbenchRequest", { id, method, params, extension: ext.id });
     });
   }
-  async function applyEdits(params) {
+  async function applyEdits(params, token) {
     const before = new Map(
       params.documents.map((change) => [
         change.uri,
         documents.get(change.uri)?.getText(),
       ]),
     );
-    const applied = await request("applyEdit", params);
+    const applied = await request("applyEdit", params, token);
     if (applied)
       for (const change of params.documents) {
         const doc = documents.get(change.uri),
@@ -77,9 +77,10 @@ module.exports = function installRuntime(api, host) {
         if (!doc || text === undefined || doc.getText() !== text) continue;
         const edits = change.edits
           .filter((edit) => edit.range)
-          .map((edit) => ({
+          .map((edit, index) => ({
             from: doc.offsetAt(edit.range.start),
             to: doc.offsetAt(edit.range.end),
+            index,
             text:
               edit.newText !== undefined
                 ? edit.newText
@@ -89,7 +90,7 @@ module.exports = function installRuntime(api, host) {
                     : edit.snippet.value
                   : "",
           }))
-          .sort((a, b) => b.from - a.from || b.to - a.to);
+          .sort((a, b) => b.from - a.from || b.to - a.to || b.index - a.index);
         let next = text;
         for (const edit of edits)
           next = next.slice(0, edit.from) + edit.text + next.slice(edit.to);
@@ -845,9 +846,23 @@ module.exports = function installRuntime(api, host) {
       };
     },
   });
+  const saveParticipants = new Set();
+  api.workspace.onWillSaveTextDocument = (listener, self, disposables) => {
+    const owner = own();
+    const participant = {
+      owner,
+      failures: 0,
+      notify: scoped((event) => listener.call(self, event), owner),
+    };
+    saveParticipants.add(participant);
+    const disposable = new Disposable(() =>
+      saveParticipants.delete(participant),
+    );
+    disposables?.push(disposable);
+    return disposable;
+  };
   for (const name of [
     "onDidSaveTextDocument",
-    "onWillSaveTextDocument",
     "onDidChangeWorkspaceFolders",
     "onDidCreateFiles",
     "onDidDeleteFiles",
@@ -3031,6 +3046,106 @@ module.exports = function installRuntime(api, host) {
           });
         }
         return null;
+      },
+      async documentWillSave({ uri, text, reason, languageId, saveId }) {
+        if (!saveParticipants.size) return;
+        const key = documentKey(uri);
+        const document = updateDocument({
+          uri,
+          text,
+          languageId,
+          isDirty: true,
+        });
+        const deadline = performance.now() + 1500;
+        const source = new api.CancellationTokenSource();
+        let timer;
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            source.cancel();
+            resolve(null);
+          }, 1500);
+        });
+        try {
+          for (const participant of [...saveParticipants]) {
+            if (document.isClosed || performance.now() >= deadline) break;
+            if (!saveParticipants.has(participant) || participant.failures >= 3)
+              continue;
+            const version = document.version;
+            const textBefore = document.getText();
+            let dispatching = true;
+            const pendingEdits = [];
+            try {
+              const returned = participant.notify(
+                Object.freeze({
+                  document,
+                  reason,
+                  waitUntil(value) {
+                    if (!dispatching)
+                      throw new Error(
+                        "waitUntil must be called during save event dispatch",
+                      );
+                    pendingEdits.push(
+                      Promise.resolve(value).then(
+                        (edits) => ({ edits }),
+                        (error) => ({ error }),
+                      ),
+                    );
+                  },
+                }),
+              );
+              // Only waitUntil delays the save. Observe errors from async listeners.
+              void Promise.resolve(returned).catch((error) =>
+                emit("output", {
+                  name: participant.owner.id,
+                  text: `Save listener: ${error.message ?? error}`,
+                  level: "warn",
+                }),
+              );
+              dispatching = false;
+              const results = await Promise.race([
+                Promise.all(pendingEdits),
+                timeout,
+              ]);
+              if (!results || performance.now() >= deadline)
+                throw new Error("Save listener exceeded the time budget");
+              const rejected = results.find((result) =>
+                Object.hasOwn(result, "error"),
+              );
+              if (rejected) throw rejected.error;
+              if (document.version !== version || document.isClosed) break;
+              const edits = results.flatMap(({ edits }) =>
+                Array.isArray(edits) &&
+                edits.every((edit) => edit instanceof api.TextEdit)
+                  ? edits
+                  : [],
+              );
+              if (edits.length) {
+                const applied = await host.scope.run(participant.owner, () =>
+                  applyEdits(
+                    {
+                      documents: [{ uri: key, textBefore, version, edits }],
+                        saveId,
+                    },
+                    source.token,
+                  ),
+                );
+                if (!applied) break;
+              }
+            } catch (error) {
+              participant.failures++;
+              emit("output", {
+                name: participant.owner.id,
+                text: `Save listener: ${error?.message ?? error}`,
+                level: "warn",
+              });
+            } finally {
+              dispatching = false;
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+          source.dispose();
+        }
       },
       async documentSaved({ uri, text }) {
         const doc = documents.get(documentKey(uri));

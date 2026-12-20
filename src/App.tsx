@@ -134,7 +134,9 @@ import {
 import { matchesContext } from "./lib/extensionContext";
 import {
   fileUri,
+  isExtensionSavePending,
   sendExtensionEditorState,
+  notifyExtensionDocumentWillSave,
   sendExtensionEditorViewport,
 } from "./lib/extensionWorkbench";
 import {
@@ -2348,6 +2350,12 @@ export default function App() {
         const prepared: { tab: Tab; text: string }[] = [];
         for (const change of changes) {
           let path = pathFor(change.uri);
+          if (
+            p.saveId !== undefined &&
+            (!isExtensionSavePending(p.saveId, path) ||
+              !tabsRef.current.some((tab) => tab.path === path))
+          )
+            return false;
           if (!path) {
             await extensionWorkbenchRequest({
               ...request,
@@ -2388,12 +2396,15 @@ export default function App() {
           };
           const edits = change.edits
             .filter((e) => e.range)
-            .map((e) => ({
+            .map((e, index) => ({
               from: offsetAt(e.range.start),
               to: offsetAt(e.range.end),
               text: e.newText,
+              index,
             }))
-            .sort((a, b) => b.from - a.from || b.to - a.to);
+            .sort(
+              (a, b) => b.from - a.from || b.to - a.to || b.index - a.index,
+            );
           let result = text,
             previous = text.length + 1;
           for (const edit of edits) {
@@ -2801,12 +2812,12 @@ export default function App() {
       });
     return registerAIContext("workbench", sources);
   }, [output, comparison]);
-  async function save(path = activeRef.current): Promise<boolean> {
+  async function save(path = activeRef.current, reason = 1): Promise<boolean> {
     if (busyRef.current) return false;
     const previous = saveQueue.current.get(path);
     const operation = (async () => {
       if (previous) await previous;
-      const target = tabsRef.current.find((t) => t.path === path);
+      let target = tabsRef.current.find((t) => t.path === path);
       if (
         !target ||
         (target.saved === target.content && target.modified !== "devyy:new")
@@ -2814,18 +2825,40 @@ export default function App() {
         return true;
       const root = wsRef.current.root;
       try {
+        if (target.extensionUri || root !== "demo") {
+          await notifyExtensionDocumentWillSave({
+            path,
+            uri:
+              target.extensionUri ??
+              fileUri(root.replace(/[\\/]$/, "") + "/" + path),
+            text: target.content,
+            languageId: target.languageId ?? language(path),
+            reason,
+          });
+          const current = tabsRef.current.find((t) => t.path === path);
+          if (
+            busyRef.current ||
+            root !== wsRef.current.root ||
+            !current ||
+            current.modified !== target.modified ||
+            current.extensionUri !== target.extensionUri
+          )
+            return false;
+          target = current;
+        }
+        const content = target.content;
         let modified = target.modified;
         if (target.extensionUri) {
           await hostRequest("saveVirtualDocument", {
             uri: target.extensionUri,
-            text: target.content,
+            text: content,
           });
         } else if (root === "demo") {
-          setDemo((old) => ({ ...old, [path]: target.content }));
+          setDemo((old) => ({ ...old, [path]: content }));
         } else {
           modified = await invoke<string>("write_file", {
             path,
-            content: target.content,
+            content,
             expected: target.modified,
           });
           if (
@@ -2834,22 +2867,20 @@ export default function App() {
             !busyRef.current
           )
             connectWorkspaceDocument(path);
-          await savedDocument(path, target.content).catch((e) =>
-            log(String(e)),
-          );
+          await savedDocument(path, content).catch((e) => log(String(e)));
           void hostRequest("documentSaved", {
             uri: fileUri(root.replace(/[\\/]$/, "") + "/" + path),
-            text: target.content,
+            text: content,
           }).catch(() => {});
         }
         if (root === wsRef.current.root) {
           setTabs((old) =>
             old.map((t) =>
-              t.path === path ? { ...t, saved: target.content, modified } : t,
+              t.path === path ? { ...t, saved: content, modified } : t,
             ),
           );
           tabsRef.current = tabsRef.current.map((t) =>
-            t.path === path ? { ...t, saved: target.content, modified } : t,
+            t.path === path ? { ...t, saved: content, modified } : t,
           );
         }
         void refreshGit();
@@ -3267,7 +3298,7 @@ export default function App() {
     const id = setTimeout(() => {
       for (const target of tabsRef.current)
         if (target.content !== target.saved || target.modified === "devyy:new")
-          void save(target.path);
+          void save(target.path, 2);
     }, settings.autoSaveDelay);
     return () => clearTimeout(id);
   }, [tabs, settings.autoSave, settings.autoSaveDelay]);
