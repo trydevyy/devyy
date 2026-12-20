@@ -21,6 +21,7 @@ import { transparentGutters } from "../lib/editorGutters";
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   EditorState,
+  type EditorSelection,
   Compartment,
   RangeSet,
   StateEffect,
@@ -512,6 +513,10 @@ export interface EditorProps {
   breakpoints: number[];
   onBreakpoint: (path: string, line: number) => void;
 }
+const selectionKinds = new WeakMap<EditorSelection, 1 | 2 | 3>();
+export function editorSelectionKind(view: EditorView) {
+  return selectionKinds.get(view.state.selection);
+}
 function Editor(props: EditorProps) {
   // The language is only guessed from the start of the file, so the guess
   // does not need to be redone on every keystroke.
@@ -732,6 +737,27 @@ function Editor(props: EditorProps) {
             )
               window.dispatchEvent(new Event("devyy-editor-viewport"));
             if (update.selectionSet || update.docChanged) {
+              if (!update.startState.selection.eq(update.state.selection)) {
+                const gesture = [...update.transactions]
+                  .reverse()
+                  .find(
+                    (transaction) =>
+                      transaction.selection || transaction.docChanged,
+                  );
+                const kind =
+                  gesture?.isUserEvent("select.command") ||
+                  gesture?.isUserEvent("undo") ||
+                  gesture?.isUserEvent("redo")
+                    ? 3
+                    : gesture?.isUserEvent("select.pointer")
+                      ? 2
+                      : gesture?.isUserEvent("select") ||
+                          gesture?.isUserEvent("input.type") ||
+                          gesture?.isUserEvent("delete")
+                        ? 1
+                        : undefined;
+                if (kind) selectionKinds.set(update.state.selection, kind);
+              }
               window.dispatchEvent(new Event("devyy-editor-selection"));
               const line = update.state.doc.lineAt(
                 update.state.selection.main.head,

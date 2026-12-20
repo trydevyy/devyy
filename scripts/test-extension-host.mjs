@@ -1064,12 +1064,24 @@ test(
         },
       ],
       activeUri: uri,
-      selections: [
+    });
+    await f.request("editorState", {
+      documents: [
         {
-          anchor: { line: 0, character: 0 },
-          active: { line: 0, character: 3 },
+          uri,
+          text: "unsaved\nhello\n",
+          languageId: "javascript",
+          isDirty: true,
+          selectionKind: 3,
+          selections: [
+            {
+              anchor: { line: 0, character: 0 },
+              active: { line: 0, character: 3 },
+            },
+          ],
         },
       ],
+      activeUri: uri,
     });
     await f.request("editorState", {
       documents: [
@@ -1629,6 +1641,154 @@ test("document events preserve incremental UTF-16 ranges, undo and redo across o
   ]);
   assert.deepEqual(events.at(-1).changes, []);
 });
+
+test(
+  "split editor events preserve tab handles and report only actual state changes",
+  { timeout: 8000 },
+  async (t) => {
+    const f = await fixture(t);
+    const ext = await f.extension(
+      "split-events",
+      { activationEvents: ["*"] },
+      `
+    const { window, commands } = require('vscode');
+    let right, second;
+    const events = [];
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(
+        window.tabGroups.onDidChangeTabs(({ opened, closed, changed }) =>
+          events.push(['tabs', opened.length, closed.length, changed.length])),
+        window.tabGroups.onDidChangeTabGroups(({ opened, closed, changed }) =>
+          events.push(['groups', opened.map(g => g.viewColumn), closed.map(g => g.viewColumn), changed.map(g => g.viewColumn)])),
+        window.onDidChangeTextEditorSelection(event =>
+          events.push(['selection', event.textEditor.document.uri.path, event.kind, event.selections[0].isReversed])),
+        window.onDidChangeTextEditorVisibleRanges(event =>
+          events.push(['viewport', event.textEditor.document.uri.path, event.visibleRanges[0].end.character])),
+        commands.registerCommand('split.capture', () => {
+          [ , second ] = window.tabGroups.all;
+          right = second.tabs[0];
+          if (![window.tabGroups.all, second, second.tabs, right].every(Object.isFrozen))
+            throw Error('Tab and group handles must be read-only');
+          return events.splice(0);
+        }),
+        commands.registerCommand('split.read', () => ({
+          events: events.splice(0),
+          activeColumn: window.tabGroups.activeTabGroup.viewColumn,
+          groups: window.tabGroups.all.map(group => [group.activeTab?.label, group.tabs.length]),
+          sameHandle: window.tabGroups.all.some(group => group.tabs.includes(right)),
+        })),
+        commands.registerCommand('split.close', () => window.tabGroups.close(window.tabGroups.activeTabGroup, true)),
+        commands.registerCommand('split.closeOldGroup', () => window.tabGroups.close(second)),
+      );
+    };
+    `,
+    );
+    const statuses = await f.request("initialize", {
+      extensions: [ext],
+      storageRoot: path.join(f.root, "state"),
+    });
+    assert.equal(statuses[0].status, "active", statuses[0].error);
+    const left = {
+      uri: "memory:/left.ts",
+      text: "left",
+      visible: true,
+      viewColumn: 1,
+      tabColumn: 1,
+    };
+    const right = {
+      uri: "memory:/right.ts",
+      text: "right",
+      visible: true,
+      viewColumn: 2,
+      tabColumn: 2,
+    };
+    const initial = { documents: [left, right], activeUri: left.uri };
+    await f.request("editorState", initial);
+    await f.request("command", { id: "split.capture" });
+    await f.request("editorState", initial);
+    assert.deepEqual(
+      (await f.request("command", { id: "split.read" })).events,
+      [],
+    );
+    const start = { line: 0, character: 0 };
+    const end = { line: 0, character: 2 };
+    const focused = {
+      documents: [
+        left,
+        {
+          ...right,
+          isDirty: true,
+          selections: [{ anchor: end, active: start }],
+          selectionKind: 2,
+          visibleRanges: [{ start, end }],
+        },
+      ],
+      activeUri: right.uri,
+    };
+    await f.request("editorState", focused);
+    await f.request("editorState", focused);
+    const focusedState = await f.request("command", { id: "split.read" });
+    assert.deepEqual(focusedState, {
+      events: [
+        ["groups", [], [], [1, 2]],
+        ["tabs", 0, 0, 1],
+        ["selection", "/right.ts", 2, true],
+        ["viewport", "/right.ts", 2],
+      ],
+      activeColumn: 2,
+      groups: [
+        ["left.ts", 1],
+        ["right.ts", 1],
+      ],
+      sameHandle: true,
+    });
+    const closing = f.request("command", { id: "split.close" });
+    const request = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "closeTabs",
+    );
+    assert.deepEqual(request.params, {
+      tabs: [right.uri],
+      preserveFocus: true,
+    });
+    await f.request("workbenchResponse", { id: request.id, result: false });
+    assert.equal(await closing, false);
+    await f.request("editorState", {
+      documents: [
+        { ...left, visible: false },
+        { ...right, tabColumn: 1, viewColumn: 1 },
+      ],
+      activeUri: right.uri,
+    });
+    const merged = await f.request("command", { id: "split.read" });
+    assert.deepEqual(merged.groups, [["right.ts", 2]]);
+    assert.equal(merged.sameHandle, true);
+    assert.ok(
+      merged.events.some(
+        ([event, , closed]) => event === "groups" && closed.includes(2),
+      ),
+    );
+    await assert.rejects(
+      f.request("command", { id: "split.closeOldGroup" }),
+      /no longer open/,
+    );
+    await f.request("editorState", {
+      documents: [
+        { ...right, tabColumn: 1, viewColumn: 1 },
+        { ...left, visible: false },
+      ],
+      activeUri: right.uri,
+    });
+    const reordered = await f.request("command", { id: "split.read" });
+    assert.ok(
+      reordered.events.some(
+        ([event, opened, closed, changed]) =>
+          event === "tabs" && opened === 0 && closed === 0 && changed === 2,
+      ),
+    );
+  },
+);
 
 test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
   const f = await fixture(t);

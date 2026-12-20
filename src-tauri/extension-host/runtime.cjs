@@ -1056,12 +1056,154 @@ module.exports = function installRuntime(api, host) {
     api.window[name] = event("window." + name).event;
   const tabChanged = event("tabs"),
     groupChanged = event("tabGroups");
-  const tabGroup = {
-    isActive: true,
-    viewColumn: 1,
-    tabs: [],
-    activeTab: undefined,
-  };
+  const tabModels = new WeakMap();
+  const groupModels = new WeakMap();
+  function readonlyHandle(model, models) {
+    const handle = Object.freeze(
+      Object.defineProperties(
+        {},
+        Object.fromEntries(
+          Object.keys(model).map((key) => [
+            key,
+            { enumerable: true, get: () => model[key] },
+          ]),
+        ),
+      ),
+    );
+    models.set(handle, model);
+    return handle;
+  }
+  function makeTabGroup(viewColumn, isActive = false) {
+    return readonlyHandle(
+      {
+        isActive,
+        viewColumn,
+        tabs: Object.freeze([]),
+        activeTab: undefined,
+      },
+      groupModels,
+    );
+  }
+  const primaryTabGroup = makeTabGroup(1, true);
+  let tabGroups = Object.freeze([primaryTabGroup]);
+  let activeTabGroup = primaryTabGroup;
+  const sameSequence = (previous, next, equal = (a, b) => a === b) =>
+    previous.length === next.length &&
+    previous.every((item, index) => equal(item, next[index]));
+  const reportedSelections = new WeakMap();
+  function updateTabs(snapshots, activeKey) {
+    const previousGroups = tabGroups;
+    const groupsByColumn = new Map(
+      previousGroups.map((group) => [group.viewColumn, group]),
+    );
+    const previousTabs = new Map(
+      previousGroups.flatMap((group) =>
+        group.tabs.map((tab) => [tab.input.uri.toString(), tab]),
+      ),
+    );
+    const groupEntries = new Map([[primaryTabGroup, []]]);
+    for (const { doc, value } of snapshots) {
+      const column = value.tabColumn === 2 ? 2 : 1;
+      let group = groupsByColumn.get(column);
+      if (!group) {
+        group = makeTabGroup(column);
+        groupsByColumn.set(column, group);
+      }
+      if (!groupEntries.has(group)) groupEntries.set(group, []);
+      groupEntries.get(group).push({ doc, visible: value.visible !== false });
+    }
+    tabGroups = Object.freeze([...groupEntries.keys()]);
+    const focusedGroup = [...groupEntries].find(([, entries]) =>
+      entries.some(({ doc }) => doc.uri.toString() === activeKey),
+    )?.[0];
+    activeTabGroup =
+      focusedGroup ??
+      (groupEntries.has(activeTabGroup) ? activeTabGroup : primaryTabGroup);
+    const groups = { opened: [], closed: [], changed: [] };
+    const tabs = { opened: [], closed: [], changed: new Set() };
+    for (const [group, entries] of groupEntries) {
+      const selected =
+        entries.find(({ doc }) => doc.uri.toString() === activeKey) ??
+        entries.find(({ visible }) => visible);
+      const next = entries.map((entry) => {
+        const { doc } = entry;
+        const key = doc.uri.toString();
+        const label = path.basename(doc.fileName);
+        const isActive = entry === selected;
+        const tab = previousTabs.get(key);
+        previousTabs.delete(key);
+        if (!tab) {
+          const opened = readonlyHandle(
+            {
+              input: new api.TabInputText(doc.uri),
+              label,
+              isActive,
+              isDirty: doc.isDirty,
+              isPinned: true,
+              isPreview: false,
+              group,
+            },
+            tabModels,
+          );
+          tabs.opened.push(opened);
+          return opened;
+        }
+        if (
+          tab.label !== label ||
+          tab.isActive !== isActive ||
+          tab.isDirty !== doc.isDirty ||
+          tab.group !== group
+        ) {
+          Object.assign(tabModels.get(tab), {
+            label,
+            isActive,
+            isDirty: doc.isDirty,
+            group,
+          });
+          tabs.changed.add(tab);
+        }
+        return tab;
+      });
+      const isActive = group === activeTabGroup;
+      const activeTab = next.find((tab) => tab.isActive);
+      if (!sameSequence(group.tabs, next)) {
+        const oldSet = new Set(group.tabs),
+          nextSet = new Set(next);
+        const stayingBefore = group.tabs.filter((tab) => nextSet.has(tab));
+        next
+          .filter((tab) => oldSet.has(tab))
+          .forEach((tab, index) => {
+            if (tab !== stayingBefore[index]) tabs.changed.add(tab);
+          });
+      }
+      if (!previousGroups.includes(group)) groups.opened.push(group);
+      else if (
+        group.isActive !== isActive ||
+        group.activeTab !== activeTab ||
+        !sameSequence(group.tabs, next)
+      )
+        groups.changed.push(group);
+      Object.assign(groupModels.get(group), {
+        tabs: Object.freeze(next),
+        activeTab,
+        isActive,
+      });
+    }
+    for (const group of previousGroups)
+      if (!groupEntries.has(group)) {
+        Object.assign(groupModels.get(group), {
+          tabs: Object.freeze([]),
+          activeTab: undefined,
+          isActive: false,
+        });
+        groups.closed.push(group);
+      }
+    tabs.closed = [...previousTabs.values()];
+    if (groups.opened.length || groups.closed.length || groups.changed.length)
+      groupChanged.fire(groups);
+    if (tabs.opened.length || tabs.closed.length || tabs.changed.size)
+      tabChanged.fire({ ...tabs, changed: [...tabs.changed] });
+  }
   Object.defineProperties(api.window, {
     activeTextEditor: { get: () => activeEditor },
     visibleTextEditors: { get: () => editors },
@@ -1074,16 +1216,32 @@ module.exports = function installRuntime(api, host) {
   });
   Object.assign(api.window, {
     tabGroups: {
-      all: [tabGroup],
-      activeTabGroup: tabGroup,
+      get all() {
+        return tabGroups;
+      },
+      get activeTabGroup() {
+        return activeTabGroup;
+      },
       onDidChangeTabs: tabChanged.event,
       onDidChangeTabGroups: groupChanged.event,
-      close: (tabs) =>
-        request("closeTabs", {
-          tabs: (Array.isArray(tabs) ? tabs : [tabs])
-            .map((t) => t.input?.uri?.toString())
-            .filter(Boolean),
-        }),
+      async close(items, preserveFocus) {
+        const targets = Array.isArray(items) ? items : [items];
+        const openTabs = new Set(tabGroups.flatMap((group) => group.tabs));
+        if (
+          targets.some(
+            (item) => !tabGroups.includes(item) && !openTabs.has(item),
+          )
+        )
+          throw new Error("Cannot close a tab or group that is no longer open");
+        const requested = targets.flatMap((item) =>
+          tabGroups.includes(item) ? item.tabs : [item],
+        );
+        if (!requested.length) return true;
+        return request("closeTabs", {
+          tabs: [...new Set(requested.map((tab) => tab.input.uri.toString()))],
+          preserveFocus: !!preserveFocus,
+        });
+      },
     },
     createTextEditorDecorationType(options) {
       const key = "decoration-" + ++serial;
@@ -3000,33 +3158,52 @@ module.exports = function installRuntime(api, host) {
         const previousEditorState = new Map(
           previous.map((editor) => [
             editor,
-            { options: editor.options, viewColumn: editor.viewColumn },
+            {
+              options: editor.options,
+              viewColumn: editor.viewColumn,
+              visibleRanges: editor.visibleRanges,
+            },
           ]),
         );
-        editors = snapshots
+        const editorSnapshots = snapshots
           .filter(({ value }) => value.visible !== false)
-          .map(({ doc, value }) => makeEditor(doc, value));
+          .map(({ doc, value }) => ({
+            value,
+            editor: makeEditor(doc, {
+              ...value,
+              selections:
+                value.selections ??
+                (doc.uri.toString() === activeKey ? selections : undefined),
+            }),
+          }));
+        editors = editorSnapshots.map(({ editor }) => editor);
         activeEditor = editors.find(
           (e) => e.document.uri.toString() === activeKey,
         );
-        if (selections && activeEditor) {
-          activeEditor._selections = selections.map(
-            (s) => new Selection(position(s.anchor), position(s.active)),
-          );
-          event("window.onDidChangeTextEditorSelection").fire({
-            textEditor: activeEditor,
-            selections: activeEditor.selections,
-            kind: 3,
-          });
-        }
-        if (old?.document !== activeEditor?.document)
+        updateTabs(snapshots, activeKey);
+        if (old !== activeEditor)
           event("window.onDidChangeActiveTextEditor").fire(activeEditor);
-        if (
-          previous.map((e) => e.document.uri.toString()).join() !==
-          editors.map((e) => e.document.uri.toString()).join()
-        )
+        if (!sameSequence(previous, editors))
           event("window.onDidChangeVisibleTextEditors").fire(editors);
-        for (const editor of editors) {
+        for (const { editor, value } of editorSnapshots) {
+          const previousSelections = reportedSelections.get(editor);
+          reportedSelections.set(editor, editor.selections);
+          if (
+            previousSelections &&
+            !sameSequence(
+              previousSelections,
+              editor.selections,
+              (a, b) =>
+                a.anchor.isEqual(b.anchor) && a.active.isEqual(b.active),
+            )
+          ) {
+            const kind = value.selectionKind;
+            event("window.onDidChangeTextEditorSelection").fire({
+              textEditor: editor,
+              selections: editor.selections,
+              kind: kind === 1 || kind === 2 || kind === 3 ? kind : undefined,
+            });
+          }
           const before = previousEditorState.get(editor);
           if (!before) continue;
           if (
@@ -3045,6 +3222,15 @@ module.exports = function installRuntime(api, host) {
               textEditor: editor,
               viewColumn: editor.viewColumn,
             });
+          if (
+            !sameSequence(before.visibleRanges, editor.visibleRanges, (a, b) =>
+              a.isEqual(b),
+            )
+          )
+            event("window.onDidChangeTextEditorVisibleRanges").fire({
+              textEditor: editor,
+              visibleRanges: editor.visibleRanges,
+            });
         }
         if (themeKind && theme.kind !== themeKind) {
           theme = { kind: themeKind };
@@ -3057,32 +3243,6 @@ module.exports = function installRuntime(api, host) {
             active: focused,
           });
         }
-        const oldTabs = tabGroup.tabs;
-        tabGroup.tabs = snapshots.map(({ doc }) => ({
-          input: new api.TabInputText(doc.uri),
-          label: path.basename(doc.fileName),
-          isActive: doc.uri.toString() === activeKey,
-          isDirty: doc.isDirty,
-          isPinned: true,
-          isPreview: false,
-          group: tabGroup,
-        }));
-        tabGroup.activeTab = tabGroup.tabs.find((t) => t.isActive);
-        tabChanged.fire({
-          opened: tabGroup.tabs.filter(
-            (t) =>
-              !oldTabs.some(
-                (o) => o.input.uri.toString() === t.input.uri.toString(),
-              ),
-          ),
-          closed: oldTabs.filter(
-            (o) =>
-              !tabGroup.tabs.some(
-                (t) => t.input.uri.toString() === o.input.uri.toString(),
-              ),
-          ),
-          changed: tabGroup.tabs,
-        });
         return null;
       },
       editorViewport({ editors: updates = [] }) {
@@ -3090,12 +3250,7 @@ module.exports = function installRuntime(api, host) {
           const editor = editorModels.get(documentKey(uri));
           if (!editor || !editors.includes(editor)) continue;
           const next = visibleRanges.map(range);
-          if (
-            next.length === editor.visibleRanges.length &&
-            next.every((value, index) =>
-              value.isEqual(editor.visibleRanges[index]),
-            )
-          )
+          if (sameSequence(next, editor.visibleRanges, (a, b) => a.isEqual(b)))
             continue;
           editor.visibleRanges = next;
           event("window.onDidChangeTextEditorVisibleRanges").fire({

@@ -410,6 +410,7 @@ test("virtual documents refresh read-only content and writable providers keep la
                   languageId: string;
                   visible: boolean;
                   viewColumn: number;
+                  tabColumn: number;
                   options: { tabSize: number; insertSpaces: boolean };
                 }[];
               };
@@ -420,11 +421,12 @@ test("virtual documents refresh read-only content and writable providers keep la
           .filter((call) => call.method === "editorState")
           .at(-1)
           ?.params.documents?.map(
-            ({ uri, languageId, visible, viewColumn, options }) => ({
+            ({ uri, languageId, visible, viewColumn, tabColumn, options }) => ({
               uri,
               languageId,
               visible,
               viewColumn,
+              tabColumn,
               tabSize: options?.tabSize,
               insertSpaces: options?.insertSpaces,
             }),
@@ -437,6 +439,7 @@ test("virtual documents refresh read-only content and writable providers keep la
         languageId: "markdown",
         visible: true,
         viewColumn: 1,
+        tabColumn: 1,
         tabSize: 4,
         insertSpaces: true,
       },
@@ -445,6 +448,7 @@ test("virtual documents refresh read-only content and writable providers keep la
         languageId: "typescript",
         visible: true,
         viewColumn: 2,
+        tabColumn: 2,
         tabSize: 4,
         insertSpaces: true,
       },
@@ -456,7 +460,23 @@ test("virtual documents refresh read-only content and writable providers keep la
       { anchor: { line: 1, character: 0 }, active: { line: 1, character: 0 } },
     ],
   });
+  const selectionKind = () =>
+    page.evaluate(() => {
+      const { apiCalls } = window as unknown as {
+        apiCalls: {
+          method: string;
+          params: { documents?: { uri: string; selectionKind?: number }[] };
+        }[];
+      };
+      return apiCalls
+        .filter(({ method }) => method === "editorState")
+        .at(-1)
+        ?.params.documents?.find(({ uri }) => uri === "memory:/scratch")
+        ?.selectionKind;
+    });
+  await expect.poll(selectionKind).toBe(3);
   await content.press("x");
+  await expect.poll(selectionKind).toBe(1);
   await expect(content).toContainText("xone");
   await expect(content).toContainText("xtwo");
   const transactions = () =>

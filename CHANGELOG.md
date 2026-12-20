@@ -12,6 +12,7 @@
 - Local Explorer creates, renames, and deletes emit workspace file lifecycle events for extensions. Renaming a file to match a project marker also rechecks extension activation.
 - Extensions can participate in manual and automatic text document saves with `onWillSaveTextDocument`. Their asynchronous edits run in order within a shared time budget and are skipped if the buffer changes while they are pending.
 - Document change events carry individual edit ranges, including multi-cursor edits, and identify undo and redo. Save-state changes emit an event without text edits.
+- Extensions receive selection changes with keyboard, mouse, or command reasons when known. Split panes expose tab groups with stable tab handles, and repeated snapshots leave selection, viewport, and tab listeners idle.
 
 ## v0.5.0 (2026-12-20)
 

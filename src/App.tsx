@@ -115,7 +115,11 @@ import SourceControl from "./components/SourceControl";
 import type { Comparison } from "./components/DiffEditor";
 const GitGraph = lazy(() => import("./components/GitGraph"));
 const DiffEditor = lazy(() => import("./components/DiffEditor"));
-import Editor, { offset, toPosition } from "./components/Editor";
+import Editor, {
+  editorSelectionKind,
+  offset,
+  toPosition,
+} from "./components/Editor";
 import ProblemList from "./components/ProblemList";
 import FileTree, { FileIcon } from "./components/FileTree";
 const Setup = lazy(() => import("./components/Setup"));
@@ -2096,7 +2100,7 @@ export default function App() {
       return;
     }
     const current = managedTabs.find((tab) => tab.path === activeRef.current);
-    const view = views.current.get(activeRef.current);
+    const secondaryTabs = new Set(fileSplits.map((group) => group[1]));
     const options = {
       tabSize: settings.tabSize,
       indentSize: settings.tabSize,
@@ -2107,10 +2111,6 @@ export default function App() {
           ? 2
           : 1
         : 0,
-    };
-    const position = (value: number) => {
-      const line = view!.state.doc.lineAt(value);
-      return { line: line.number - 1, character: value - line.from };
     };
     sendExtensionEditorState({
       documents: managedTabs.map((tab) => {
@@ -2124,6 +2124,8 @@ export default function App() {
           visible,
           options,
           viewColumn: fileSplit?.[1] === tab.path ? 2 : 1,
+          tabColumn: secondaryTabs.has(tab.path) ? 2 : 1,
+          selectionKind: editor ? editorSelectionKind(editor) : undefined,
           selections: editor?.state.selection.ranges.map((range) => ({
             anchor: toPosition(editor, range.anchor),
             active: toPosition(editor, range.head),
@@ -2135,10 +2137,6 @@ export default function App() {
         current && !diffActive && markdownModes[current.path] !== "preview"
           ? toUri(current)
           : undefined,
-      selections: view?.state.selection.ranges.map((range) => ({
-        anchor: position(range.anchor),
-        active: position(range.head),
-      })),
       themeKind: settings.theme === "paper" ? 1 : 2,
       focused: document.hasFocus(),
     });
@@ -2154,6 +2152,7 @@ export default function App() {
     settings.lineNumbers,
     settings.relativeLineNumbers,
     fileSplit,
+    fileSplits,
     diffActive,
     markdownModes,
   ]);
@@ -2285,10 +2284,16 @@ export default function App() {
         return path ? closeTab(path) : false;
       }
       case "closeTabs": {
+        const previous = activeRef.current;
         for (const uri of p.tabs as string[]) {
           const path = pathFor(uri);
           if (path && !(await closeTab(path))) return false;
         }
+        const next = activeRef.current;
+        if (!p.preserveFocus && previous !== next)
+          requestAnimationFrame(() => {
+            if (next === activeRef.current) views.current.get(next)?.focus();
+          });
         return true;
       }
       case "setSelections": {
@@ -2301,6 +2306,7 @@ export default function App() {
         }[];
         if (!selections.length) return false;
         view.dispatch({
+          userEvent: "select.command",
           selection: EditorSelection.create(
             selections.map((selection) =>
               EditorSelection.range(
