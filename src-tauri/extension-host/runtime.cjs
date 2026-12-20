@@ -1898,7 +1898,7 @@ module.exports = function installRuntime(api, host) {
       readText: () => request("clipboardRead"),
       writeText: (text) => request("clipboardWrite", { text }),
     },
-    openExternal: (uri) => request("openExternal", { uri: uri.toString() }),
+    openExternal: (uri) => request("openExternal", { uri: uri.toString(true) }),
     asExternalUri: async (uri) => uri,
     createTelemetryLogger(sender) {
       return {

@@ -22,7 +22,6 @@ const path = require("node:path");
 const Module = require("node:module");
 const readline = require("node:readline");
 const util = require("node:util");
-const { pathToFileURL, fileURLToPath } = require("node:url");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const scope = new AsyncLocalStorage();
 const messages = (() => {
@@ -80,54 +79,163 @@ class EventEmitter {
     this.listeners.clear();
   }
 }
+function decodeUriComponent(value) {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (escaped) => {
+    try {
+      return decodeURIComponent(escaped);
+    } catch {
+      return escaped;
+    }
+  });
+}
+
 class Uri {
-  constructor(value) {
-    this.value = String(value);
-    const u = new URL(this.value);
-    this.scheme = u.protocol.slice(0, -1);
-    this.authority = u.host;
-    this.path = decodeURIComponent(u.pathname);
-    this.query = u.search.slice(1);
-    this.fragment = u.hash.slice(1);
+  constructor(
+    scheme,
+    authority = "",
+    resourcePath = "",
+    query = "",
+    fragment = "",
+    strict = false,
+  ) {
+    if (scheme && typeof scheme === "object") {
+      ({
+        scheme,
+        authority = "",
+        path: resourcePath = "",
+        query = "",
+        fragment = "",
+      } = scheme);
+    }
+    if (!scheme && strict) throw new Error("URI scheme is required");
+    this.scheme = scheme || "file";
+    if (!/^[\w][\w+.-]*$/.test(this.scheme))
+      throw new Error("Invalid URI scheme");
+    this.authority = authority;
+    this.path =
+      ["file", "http", "https"].includes(this.scheme) &&
+      !resourcePath.startsWith("/")
+        ? "/" + resourcePath
+        : resourcePath;
+    if (
+      authority
+        ? this.path && !this.path.startsWith("/")
+        : this.path.startsWith("//")
+    )
+      throw new Error("Invalid URI path for authority");
+    this.query = query;
+    this.fragment = fragment;
   }
   static file(value) {
-    return new Uri(pathToFileURL(value).href);
+    const normalized =
+      process.platform === "win32" ? value.replace(/\\/g, "/") : value;
+    const unc = /^\/\/([^/]+)(\/.*)?$/.exec(normalized);
+    return unc
+      ? new Uri("file", unc[1], unc[2])
+      : new Uri("file", "", normalized);
   }
   static isUri(value) {
-    return value instanceof Uri;
+    return (
+      value instanceof Uri ||
+      (!!value &&
+        typeof value === "object" &&
+        ["scheme", "authority", "path", "query", "fragment", "fsPath"].every(
+          (key) => typeof value[key] === "string",
+        ) &&
+        typeof value.with === "function" &&
+        typeof value.toString === "function")
+    );
   }
   static revive(value) {
     if (!value || value instanceof Uri) return value;
-    return value.external ? Uri.parse(value.external) : Uri.from(value);
+    return typeof value === "string" || (!value.scheme && value.external)
+      ? Uri.parse(value.external || value)
+      : Uri.from(value);
   }
-  static parse(value) {
-    return new Uri(value);
+  static parse(value, strict = false) {
+    const [
+      ,
+      scheme,
+      authority = "",
+      resourcePath = "",
+      query = "",
+      fragment = "",
+    ] =
+      /^(?:([^:/?#]+):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#([\s\S]*))?$/.exec(
+        value,
+      );
+    return new Uri(
+      scheme,
+      decodeUriComponent(authority),
+      decodeUriComponent(resourcePath),
+      decodeUriComponent(query),
+      decodeUriComponent(fragment),
+      strict,
+    );
   }
   static joinPath(base, ...parts) {
-    const u = new URL(base.toString());
-    u.pathname = path.posix.join(u.pathname, ...parts);
-    return new Uri(u.href);
+    if (!base.path) throw new Error("Cannot join a URI without a path");
+    if (process.platform === "win32" && base.scheme === "file")
+      return base.with({
+        path: Uri.file(path.win32.join(base.fsPath, ...parts)).path,
+      });
+    return base.with({ path: path.posix.join(base.path, ...parts) });
   }
-  static from(parts) {
+  static from(parts, strict = false) {
     return new Uri(
-      `${parts.scheme}://${parts.authority || ""}${parts.path || ""}${parts.query ? "?" + parts.query : ""}${parts.fragment ? "#" + parts.fragment : ""}`,
+      parts.scheme,
+      parts.authority,
+      parts.path,
+      parts.query,
+      parts.fragment,
+      strict,
     );
   }
   with(parts) {
-    return Uri.from({
-      scheme: this.scheme,
-      authority: this.authority,
-      path: this.path,
-      query: this.query,
-      fragment: this.fragment,
-      ...parts,
-    });
+    const fields = ["scheme", "authority", "path", "query", "fragment"];
+    const values = fields.map((key) =>
+      parts[key] === undefined ? this[key] : (parts[key] ?? ""),
+    );
+    return fields.every((key, index) => this[key] === values[index])
+      ? this
+      : new Uri(...values);
   }
   get fsPath() {
-    return this.scheme === "file" ? fileURLToPath(this.value) : this.path;
+    let result = this.path;
+    if (this.scheme === "file" && this.authority && result.length > 1)
+      result = "//" + this.authority + result;
+    else if (/^\/[a-z]:/i.test(result))
+      result = result[1].toLowerCase() + result.slice(2);
+    return process.platform === "win32" ? result.replace(/\//g, "\\") : result;
   }
-  toString() {
-    return this.value;
+  toString(skipEncoding = false) {
+    const encode = (value, allowed = "") =>
+      encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, (escaped) => {
+        const char = String.fromCharCode(parseInt(escaped.slice(1), 16));
+        return allowed.includes(char) ? char : escaped;
+      });
+    const minimal = (value) =>
+      value.replace(/[?#]/g, (char) => encodeURIComponent(char));
+    const format = skipEncoding ? minimal : encode;
+    const authority = this.authority.replace(
+      /^(.*@)?(.*)$/,
+      (_, user = "", host) => user + host.toLowerCase(),
+    );
+    const resourcePath = /^https?$/i.test(this.scheme)
+      ? this.path
+      : this.path.replace(/^\/?[A-Z]:/, (drive) => drive.toLowerCase());
+    return (
+      this.scheme +
+      ":" +
+      (authority || this.scheme === "file"
+        ? "//" + format(authority, ":@[]")
+        : "") +
+      format(resourcePath, "/") +
+      (this.query ? "?" + format(this.query) : "") +
+      (this.fragment
+        ? "#" + (skipEncoding ? this.fragment : encode(this.fragment))
+        : "")
+    );
   }
   toJSON() {
     return {
@@ -138,7 +246,7 @@ class Uri {
       fragment: this.fragment,
       path: this.path,
       fsPath: this.fsPath,
-      external: this.value,
+      external: this.toString(),
     };
   }
 }
@@ -293,35 +401,106 @@ function state(ext, name) {
   };
 }
 function defaults() {
-  const all = {};
+  const all = Object.create(null);
   for (const ext of extensions.values())
     for (const config of [ext.manifest.contributes?.configuration]
       .flat()
       .filter(Boolean))
       for (const [key, item] of Object.entries(config.properties || {}))
         all[key] = item.default;
+  for (const ext of extensions.values()) {
+    for (const [key, value] of Object.entries(
+      ext.manifest.contributes?.configurationDefaults ?? {},
+    )) {
+      if (!key.startsWith("["))
+        all[key] = mergeConfigurationValue(all[key], value);
+    }
+  }
   return all;
 }
 const overrides = new Map();
+function mergeConfigurationValue(previous, next) {
+  const isRecord = (value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!isRecord(previous) || !isRecord(next)) return structuredClone(next);
+  return {
+    ...previous,
+    ...Object.fromEntries(
+      Object.entries(next).map(([key, value]) => [
+        key,
+        mergeConfigurationValue(
+          Object.hasOwn(previous, key) ? previous[key] : undefined,
+          value,
+        ),
+      ]),
+    ),
+  };
+}
+
+function configurationTree(entries) {
+  const root = Object.create(null);
+  for (const [key, value] of entries) {
+    if (value === undefined) continue;
+    const parts = key.split(".");
+    const leaf = parts.pop();
+    let node = root;
+    for (const part of parts) {
+      const current = Object.hasOwn(node, part) ? node[part] : undefined;
+      if (!current || typeof current !== "object" || Array.isArray(current))
+        Object.defineProperty(node, part, {
+          value: Object.create(null),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      node = node[part];
+    }
+    Object.defineProperty(node, leaf, {
+      value: mergeConfigurationValue(
+        Object.hasOwn(node, leaf) ? node[leaf] : undefined,
+        value,
+      ),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  return root;
+}
+
+function readConfigurationValue(tree, key) {
+  for (const part of key ? key.split(".") : []) {
+    if (!tree || typeof tree !== "object" || !Object.hasOwn(tree, part))
+      return undefined;
+    tree = tree[part];
+  }
+  return tree;
+}
+
 function configuration(section = "", scope) {
   const prefix = section ? section + "." : "";
-  const get = (key, fallback) =>
-    overrides.has(prefix + key)
-      ? overrides.get(prefix + key)
-      : (defaults()[prefix + key] ?? fallback);
+  const fullName = (key = "") => (key ? prefix + key : section);
+  const get = (key, fallback) => {
+    const tree = configurationTree([
+      ...Object.entries(defaults()),
+      ...overrides,
+    ]);
+    const value = readConfigurationValue(tree, fullName(key));
+    return value === undefined ? fallback : structuredClone(value);
+  };
   return new Proxy(
     {
       get,
       has: (key) => get(key) !== undefined,
       inspect: (key) => {
-        const fullKey = prefix + key;
+        const fullKey = fullName(key);
         const def = defaults()[fullKey];
         const glob = overrides.get(fullKey);
         if (def === undefined && glob === undefined) return undefined;
         return {
           key: fullKey,
-          defaultValue: def,
-          globalValue: glob,
+          defaultValue: structuredClone(def),
+          globalValue: structuredClone(glob),
           workspaceValue: undefined,
           workspaceFolderValue: undefined,
         };
@@ -1760,3 +1939,17 @@ function reportHostError(error, id = scope.getStore()?.id) {
 }
 process.on("uncaughtException", (error) => reportHostError(error));
 process.on("unhandledRejection", (error) => reportHostError(error));
+process.on("exit", (code) => {
+  if (!code) return;
+  const owner = scope.getStore()?.id;
+  const payload = {
+    name: owner || "Extension Host",
+    text: `Node.js exited with code ${code}${owner ? ` while running ${owner}` : ""}.`,
+    level: "error",
+  };
+  try {
+    fs.writeSync(1, JSON.stringify({ event: "output", payload }) + "\n");
+  } catch {
+    // The parent may have already closed the protocol pipe.
+  }
+});

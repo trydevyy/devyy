@@ -1,5 +1,14 @@
 # Devyy roadmap
 
+## v0.6.0 extension compatibility
+
+- [x] Support URI subclass construction and round-tripping custom schemes and Windows paths.
+- [x] Expose nested configuration groups to extensions through root and section lookups.
+- [x] Probe Node.js candidates and preserve startup diagnostics before loading extensions.
+- [ ] Reproduce the reported Windows host exit and verify GitLens and Error Lens activation with their real packages.
+- [ ] Track stable API coverage against a pinned VS Code API version and verify behavior through the workbench on macOS, Linux, and Windows.
+- [ ] Complete the compatibility gaps documented below, including scoped settings, extension activation, language features, and workbench integrations.
+
 ## v0.5.0 delivery stages
 
 ### Workbench sizing and polish

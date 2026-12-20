@@ -1361,6 +1361,140 @@ test(
   },
 );
 
+test("the host reports which extension requested a nonzero process exit", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "exit-diagnostics",
+    { activationEvents: ["*"] },
+    "exports.activate = () => process.exit(1);",
+  );
+  void f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  const output = await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "output" && payload.text.startsWith("Node.js exited with code"),
+  );
+  assert.equal(output.level, "error");
+  assert.equal(output.name, ext.id);
+  assert.match(output.text, /exited with code 1/);
+});
+
+test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "uri-components",
+    { activationEvents: ["*"] },
+    `
+    const assert = require('node:assert/strict');
+    const { Uri, commands } = require('vscode');
+    class RevisionUri extends Uri {
+      constructor(uri) { super(uri ?? { scheme: 'unknown' }); }
+    }
+    exports.activate = () => {
+      assert.equal(new RevisionUri().toString(), 'unknown:');
+      const source = Uri.parse('memory:/space%20%23/file?ref%3Da%2Fb#section%20one');
+      const revision = new RevisionUri(source);
+      assert.equal(revision.path, '/space #/file');
+      assert.equal(revision.query, 'ref=a/b');
+      assert.equal(revision.fragment, 'section one');
+      assert.equal(revision.toString(), 'memory:/space%20%23/file?ref%3Da%2Fb#section%20one');
+      assert.equal(revision.with({ fragment: null }).fragment, '');
+      assert.equal(revision.with({}), revision);
+      assert.equal(Uri.joinPath(revision, '..', 'next #').path, '/space #/next #');
+      assert.equal(Uri.joinPath(revision, '..').query, 'ref=a/b');
+      assert.equal(Uri.parse('untitled:Untitled-1').path, 'Untitled-1');
+      assert.equal(Uri.parse('https://example.test/A:/path').path, '/A:/path');
+      assert.throws(() => Uri.parse('/relative', true));
+      const windows = Uri.from({ scheme: 'file', path: '/C:/work/project' });
+      assert.equal(windows.fsPath.replaceAll(String.fromCharCode(92), '/'), 'c:/work/project');
+      const share = Uri.file('//server/share/project');
+      assert.equal(share.authority, 'server');
+      assert.equal(share.fsPath.replaceAll(String.fromCharCode(92), '/'), '//server/share/project');
+      commands.registerCommand('uri.revive', value => [Uri.isUri(value), value.path, value.query]);
+    };
+    `,
+  );
+  const statuses = await f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(statuses[0].status, "active", statuses[0].error);
+  assert.deepEqual(
+    await f.request("command", {
+      id: "uri.revive",
+      args: [{ $mid: 1, scheme: "memory", path: "/file #", query: "ref=a/b" }],
+    }),
+    [true, "/file #", "ref=a/b"],
+  );
+});
+
+test("extensions can read and inspect nested configuration during activation", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "nested-config",
+    {
+      activationEvents: ["*"],
+      contributes: {
+        configuration: {
+          properties: {
+            "fixtureLens.enabled": { type: "boolean", default: true },
+            "fixtureLens.gutter.color": { type: "string", default: "blue" },
+            "fixtureLens.replace": { type: "array", default: ["error"] },
+            "fixtureLens.optional": { default: null },
+            "fixtureLens.appearance": {
+              type: "object",
+              default: { foreground: "purple", font: { bold: true, size: 12 } },
+            },
+          },
+        },
+        configurationDefaults: { "fixtureLens.gutter.color": "purple" },
+      },
+    },
+    `
+    const assert = require('node:assert/strict');
+    const { workspace, commands } = require('vscode');
+    exports.activate = () => {
+      const config = workspace.getConfiguration();
+      assert.deepEqual(config.get('fixtureLens'), {
+        enabled: true, gutter: { color: 'purple' }, replace: ['error'], optional: null,
+        appearance: { foreground: 'purple', font: { bold: true, size: 12 } },
+      });
+      assert.equal(config.get('fixtureLens.optional', 'fallback'), null);
+      assert.equal(config.fixtureLens.gutter.color, 'purple');
+      config.get('fixtureLens').replace.push('warning');
+      assert.deepEqual(workspace.getConfiguration('fixtureLens').get('replace'), ['error']);
+      commands.registerCommand('config.updateNested', async () => {
+        await workspace.getConfiguration('fixtureLens').update('enabled', false);
+        await workspace.getConfiguration('fixtureLens').update('appearance', { font: { size: 16 } });
+        return {
+          effective: config.get('fixtureLens'),
+          inspected: config.inspect('fixtureLens.enabled'),
+          groupIsRegistered: config.inspect('fixtureLens') !== undefined,
+        };
+      });
+    };
+    `,
+  );
+  const statuses = await f.request("initialize", {
+    extensions: [ext],
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(statuses[0].status, "active", statuses[0].error);
+  const result = await f.request("command", { id: "config.updateNested" });
+  assert.equal(result.effective.enabled, false);
+  assert.equal(result.effective.gutter.color, "purple");
+  assert.deepEqual(result.effective.appearance, {
+    foreground: "purple",
+    font: { bold: true, size: 16 },
+  });
+  assert.equal(result.inspected.defaultValue, true);
+  assert.equal(result.inspected.globalValue, false);
+  assert.equal(result.groupIsRegistered, false);
+});
+
 test(
   "commands called during activation do not deadlock, return values, and revive URI arguments",
   { timeout: 8000 },
@@ -1391,9 +1525,14 @@ test(
     });
     const result = await f.request("command", {
       id: "cycle.inspect",
-      args: [{ $mid: 1, scheme: "file", path: f.root }],
+      args: [{ $mid: 1, external: pathToFileURL(f.root).href }],
     });
-    assert.equal(result.path, f.root);
+    assert.equal(
+      result.path,
+      process.platform === "win32"
+        ? f.root.replace(/^[A-Z]:/, (drive) => drive.toLowerCase())
+        : f.root,
+    );
     assert.equal(result.isUri, true);
     assert.ok(result.joined.endsWith("/child"));
     assert.ok(

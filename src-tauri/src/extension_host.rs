@@ -23,13 +23,13 @@ use std::{
     collections::HashMap,
     fs,
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 type Pending = Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>;
@@ -137,12 +137,72 @@ impl Drop for Client {
         self.stop();
     }
 }
+fn probe_node(node: &Path) -> Result<(), String> {
+    let mut stderr = tempfile::tempfile().map_err(|error| error.to_string())?;
+    let stderr_output = stderr.try_clone().map_err(|error| error.to_string())?;
+    let mut command = crate::process::command(&node.to_string_lossy());
+    crate::process::with_tool_path(&mut command);
+    let mut child = command
+        .args([
+            "-e",
+            "if (Number(process.versions.node.split('.')[0]) < 20) { console.error('Node.js ' + process.versions.node + ' is older than 20'); process.exitCode = 1; }",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(stderr_output))
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("could not check the Node.js version within two seconds".into());
+            }
+        }
+    };
+    if status.success() {
+        return Ok(());
+    }
+    use std::io::Seek;
+    let mut diagnostic = Vec::new();
+    if stderr.rewind().is_ok() {
+        let _ = stderr.take(4096).read_to_end(&mut diagnostic);
+    }
+    let detail = String::from_utf8_lossy(&diagnostic);
+    Err(if detail.trim().is_empty() {
+        status.to_string()
+    } else {
+        detail.trim().to_owned()
+    })
+}
+
+fn extension_node(candidates: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf, String> {
+    let mut first_failure = None;
+    for node in candidates {
+        match probe_node(&node) {
+            Ok(()) => return Ok(node),
+            Err(error) => {
+                first_failure.get_or_insert_with(|| format!("{}: {error}", node.display()));
+            }
+        }
+    }
+    let guidance = "Install or repair Node.js 20 or newer to run JavaScript extensions. Themes, syntax and bundled native language servers work without it.";
+    Err(match first_failure {
+        Some(error) => format!("{guidance}\n{error}"),
+        None => guidance.into(),
+    })
+}
+
 fn start(
     app: &AppHandle,
     state: &ExtensionHost,
     workspace_root: Option<String>,
 ) -> Result<Arc<Client>, String> {
-    let node = crate::process::executable("node").ok_or("Install Node.js 20 or newer to run JavaScript extensions. Themes, syntax and bundled native language servers work without it.")?;
+    let node = extension_node(crate::process::executable_candidates("node"))?;
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let runtime = data.join("extension-host");
     fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
@@ -652,6 +712,28 @@ impl ExtensionHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn node_probe_skips_broken_runtimes_and_reports_loader_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let broken = directory.path().join("broken-node");
+        let working = directory.path().join("working-node");
+        fs::write(
+            &broken,
+            "#!/bin/sh\nprintf '%s\\n' 'error while loading shared libraries: libsimdjson.so.37' >&2\nexit 127\n",
+        )
+        .unwrap();
+        fs::write(&working, "#!/bin/sh\nexit 0\n").unwrap();
+        for node in [&broken, &working] {
+            fs::set_permissions(node, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let error = extension_node([broken.clone()]).unwrap_err();
+        assert!(error.contains("libsimdjson.so.37"), "{error}");
+        assert_eq!(extension_node([broken, working.clone()]).unwrap(), working);
+    }
+
     #[test]
     fn superseded_webview_documents_cannot_replace_the_latest_html() {
         let mut docs = HashMap::new();

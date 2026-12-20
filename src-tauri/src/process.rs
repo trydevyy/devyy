@@ -21,6 +21,10 @@ use std::{
     sync::Mutex,
 };
 pub fn executable(name: &str) -> Option<PathBuf> {
+    executable_candidates(name).next()
+}
+
+pub(crate) fn executable_candidates(name: &str) -> impl Iterator<Item = PathBuf> {
     let path = Path::new(name);
     let names: Vec<String> = if cfg!(windows) && path.extension().is_none() {
         vec![
@@ -32,16 +36,16 @@ pub fn executable(name: &str) -> Option<PathBuf> {
     } else {
         vec![name.into()]
     };
-    if path.is_absolute() {
-        return names
-            .into_iter()
-            .map(PathBuf::from)
-            .find(|p| is_executable(p));
-    }
-    tool_directories()
+    let directories = if path.is_absolute() {
+        vec![PathBuf::new()]
+    } else {
+        tool_directories()
+    };
+    let mut seen = std::collections::HashSet::new();
+    directories
         .into_iter()
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|path| is_executable(path))
+        .flat_map(move |dir| names.clone().into_iter().map(move |name| dir.join(name)))
+        .filter(move |path| is_executable(path) && seen.insert(path.clone()))
 }
 fn is_executable(path: &Path) -> bool {
     let Ok(info) = path.metadata() else {
