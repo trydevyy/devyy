@@ -25,11 +25,18 @@ export interface Workspace {
   logo?: string | null;
   remotePath?: string;
 }
+export interface NotebookPreview {
+  uri: string;
+  notebookType: string;
+  label: string;
+  cells: { kind: number; languageId: string; text: string }[];
+}
 export interface Tab {
   path: string;
   extensionUri?: string;
   webviewId?: string;
   webviewInput?: { label: string; viewType: string; resourceUri?: string };
+  notebook?: NotebookPreview;
   previewKind?: import("./filePreview").FilePreviewKind;
   languageId?: string;
   readOnly?: boolean;

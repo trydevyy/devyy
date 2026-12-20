@@ -61,7 +61,12 @@ async function fixture(t, workbench, isolatedDiscord = false) {
         );
       if (
         value.event === "workbenchRequest" &&
-        (value.payload.method === "languageClientRequest" ||
+        ([
+          "languageClientRequest",
+          "showNotebook",
+          "diff",
+          "closeTabs",
+        ].includes(value.payload.method) ||
           (value.payload.method === "applyEdit" &&
             value.payload.params.saveId !== undefined)) &&
         workbench
@@ -2328,7 +2333,11 @@ test(
   "VSX extension APIs: debug, tasks, scm, comments, tests, auth, language status, and workspace folder updates",
   { timeout: 15000 },
   async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, ({ method, params }) =>
+      method === "showNotebook"
+        ? { key: params.notebook.uri, viewColumn: 1 }
+        : null,
+    );
     const ext = await f.extension(
       "vsx-apis-test",
       { activationEvents: ["*"] },
@@ -3363,6 +3372,190 @@ test(
     assert.equal(await settings, true);
   },
 );
+
+test("notebook and diff tabs expose their resources and close targets", async (t) => {
+  const f = await fixture(t);
+  const ext = await f.extension(
+    "tab-inputs",
+    { activationEvents: ["*"] },
+    `
+    const v = require('vscode');
+    let captured;
+    const events = [];
+    exports.activate = () => {
+      v.window.tabGroups.onDidChangeTabs(({opened, closed, changed}) =>
+        events.push([opened.length, closed.length, changed.length]));
+      v.commands.registerCommand('tabs.notebook', async () => {
+        const doc = await v.workspace.openNotebookDocument(v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, 'before.cells'));
+        const editor = await v.window.showNotebookDocument(doc);
+        return {text: editor.notebook.cellAt(0).document.getText(), sameEditor: editor === v.window.activeNotebookEditor};
+      });
+      v.commands.registerCommand('tabs.inspect', () => {
+        const tab = v.window.tabGroups.activeTabGroup.activeTab;
+        const input = tab?.input;
+        const sameHandle = captured === tab;
+        captured = tab;
+        return {label: tab?.label, input: input?.constructor.name, notebookType: input?.notebookType,
+          uri: input?.uri?.toString(), original: input?.original?.toString(),
+          modified: input?.modified?.toString(), sameHandle, events: events.splice(0)};
+      });
+      v.commands.registerCommand('tabs.close', () => v.window.tabGroups.close(captured));
+      v.commands.registerCommand('tabs.diff', (left, right) => v.commands.executeCommand('vscode.diff', v.Uri.file(left), v.Uri.file(right), 'Changes'));
+      v.commands.registerCommand('tabs.resources', () => v.workspace.notebookDocuments.map(document => document.uri.toString()));
+      v.commands.registerCommand('tabs.read', async uri => (await v.workspace.openTextDocument(v.Uri.parse(uri))).getText());
+    };
+  `,
+  );
+  const serializer = await f.extension(
+    "tab-serializer",
+    {
+      contributes: {
+        notebooks: [
+          { type: "fixture-cells", selector: [{ filenamePattern: "*.cells" }] },
+        ],
+      },
+    },
+    `
+    const v = require('vscode');
+    exports.activate = () => v.workspace.registerNotebookSerializer('fixture-cells', {
+      deserializeNotebook: bytes => new v.NotebookData([
+        new v.NotebookCellData(v.NotebookCellKind.Code, Buffer.from(bytes).toString(), 'python')
+      ]),
+    });
+  `,
+  );
+  const left = path.join(f.root, "before.cells");
+  const right = path.join(f.root, "after.cells");
+  const plainLeft = path.join(f.root, "before.txt");
+  const plainRight = path.join(f.root, "after.txt");
+  await Promise.all(
+    [left, right, plainLeft, plainRight].map((file) =>
+      writeFile(file, path.basename(file)),
+    ),
+  );
+  const extensions = await f.request("initialize", {
+    extensions: [ext, serializer],
+    workspaceRoot: f.root,
+    storageRoot: path.join(f.root, "state"),
+  });
+  assert.equal(
+    extensions.find(({ id }) => id === serializer.id).status,
+    "idle",
+  );
+  const report = (params) => f.request("editorState", params);
+  const command = (id, args) => f.request("command", { id, args });
+  const reply = (request, result) =>
+    f.request("workbenchResponse", { id: request.id, result });
+  const next = (method, except = undefined) =>
+    waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" &&
+        payload.method === method &&
+        payload.id !== except,
+    );
+  const opening = command("tabs.notebook");
+  const show = await next("showNotebook");
+  const { notebook } = show.params;
+  assert.deepEqual(notebook.cells, [
+    { kind: 2, languageId: "python", text: "before.cells" },
+  ]);
+  const tab = {
+    key: "notebook",
+    uri: notebook.uri,
+    notebookType: notebook.notebookType,
+    label: notebook.label,
+    order: 0,
+    visible: true,
+    viewColumn: 1,
+  };
+  await report({ notebookTabs: [tab], activeTabKey: tab.key });
+  await reply(show, { key: tab.key, viewColumn: 1 });
+  assert.deepEqual(await opening, { text: "before.cells", sameEditor: true });
+  assert.deepEqual(await command("tabs.inspect"), {
+    label: "before.cells",
+    input: "TabInputNotebook",
+    notebookType: "fixture-cells",
+    uri: notebook.uri,
+    sameHandle: false,
+    events: [[1, 0, 0]],
+  });
+  await report({ notebookTabs: [tab], activeTabKey: tab.key });
+  assert.equal((await command("tabs.inspect")).sameHandle, true);
+
+  const diff = command("tabs.diff", [left, right]);
+  const diffRequest = await next("diff");
+  assert.equal(diffRequest.params.notebookType, "fixture-cells");
+  assert.match(diffRequest.params.modified.text, /after\.cells/);
+  const diffTab = {
+    key: "diff",
+    label: diffRequest.params.title,
+    order: -1,
+    original: diffRequest.params.original.uri,
+    modified: diffRequest.params.modified.uri,
+    notebookType: diffRequest.params.notebookType,
+  };
+  await report({
+    notebookTabs: [{ ...tab, visible: false }],
+    diffTab,
+    activeTabKey: diffTab.key,
+  });
+  await reply(diffRequest, null);
+  await diff;
+  assert.deepEqual(await command("tabs.inspect"), {
+    label: "Changes",
+    input: "TabInputNotebookDiff",
+    notebookType: "fixture-cells",
+    original: diffTab.original,
+    modified: diffTab.modified,
+    sameHandle: false,
+    events: [[1, 0, 1]],
+  });
+  const close = command("tabs.close");
+  const closeRequest = await next("closeTabs");
+  assert.deepEqual(closeRequest.params.tabs, ["diff"]);
+  await report({ notebookTabs: [tab], activeTabKey: tab.key });
+  await reply(closeRequest, true);
+  assert.equal(await close, true);
+  assert.deepEqual(await command("tabs.resources"), [tab.uri]);
+
+  const plain = command("tabs.diff", [plainLeft, plainRight]);
+  const plainRequest = await next("diff", diffRequest.id);
+  assert.equal(plainRequest.params.notebookType, undefined);
+  const { original, modified } = plainRequest.params;
+  await report({
+    diffTab: {
+      key: "text-diff",
+      label: "Changes",
+      order: -1,
+      original: original.uri,
+      modified: modified.uri,
+    },
+    activeTabKey: "text-diff",
+  });
+  await reply(plainRequest, null);
+  await plain;
+  assert.deepEqual(await command("tabs.inspect"), {
+    label: "Changes",
+    input: "TabInputTextDiff",
+    original: original.uri,
+    modified: modified.uri,
+    sameHandle: false,
+    events: [
+      [0, 1, 1],
+      [1, 1, 0],
+    ],
+  });
+  assert.deepEqual(await command("tabs.resources"), []);
+  const key = 'devyy:comparison:["git","src/hello world.ts"]';
+  const reading = command("tabs.read", [
+    `devyy-diff:/${encodeURIComponent(key)}?side=original`,
+  ]);
+  const read = await next("readComparison");
+  assert.deepEqual(read.params, { key, side: "side=original" });
+  await reply(read, { text: "original snapshot", path: "src/hello world.ts" });
+  assert.equal(await reading, "original snapshot");
+});
 
 test("language features resolve lazy lenses and retain each semantic provider's legend", async (t) => {
   const f = await fixture(t);

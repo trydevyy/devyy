@@ -60,6 +60,11 @@ export interface Comparison {
   create?: boolean;
   originalLabel?: string;
   modifiedLabel?: string;
+  extensionInput?: {
+    original: string;
+    modified: string;
+    notebookType?: string;
+  };
 }
 export default function DiffEditor({
   document,

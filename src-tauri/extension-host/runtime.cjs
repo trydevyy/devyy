@@ -129,6 +129,13 @@ module.exports = function installRuntime(api, host) {
     terminals = [];
   const watcherDisposables = new Set();
   const editorModels = new Map();
+  const notebookDocuments = new Map();
+  const openingNotebooks = new Map();
+  const notebookEditors = new Map();
+  let reportedNotebookTabs = new Set();
+  let reportedNotebookResources = new Set();
+  let visibleNotebookEditors = [];
+  let activeNotebookEditor;
   let managedUris = new Set();
   const environments = new Map();
   function position(value) {
@@ -332,6 +339,18 @@ module.exports = function installRuntime(api, host) {
         uri: uri.toString(),
         text: value?.content || "",
         languageId: value?.language || "plaintext",
+      });
+    }
+    if (value.scheme === "devyy-diff") {
+      const snapshot = await request("readComparison", {
+        key: value.path.slice(1),
+        side: value.query,
+      });
+      if (!snapshot) throw api.FileSystemError.FileNotFound(value);
+      return updateDocument({
+        uri: value.toString(),
+        text: snapshot.text,
+        languageId: languageFor(snapshot.path ?? ""),
       });
     }
     if (documents.has(value.toString())) return documents.get(value.toString());
@@ -602,6 +621,172 @@ module.exports = function installRuntime(api, host) {
       (base ? path.relative(base, file) : file).split(path.sep).join("/"),
     );
   }
+  function notebookTypeFor(uri) {
+    const file = uri.path.replace(/\\/g, "/");
+    for (const extension of extensions.values())
+      for (const notebook of extension.manifest.contributes?.notebooks ?? [])
+        if (
+          notebook.selector?.some(
+            ({ filenamePattern, excludeFileNamePattern }) => {
+              const matches = (pattern) =>
+                globExpression(pattern).test(
+                  pattern.includes("/")
+                    ? file.replace(/^\//, "")
+                    : path.posix.basename(file),
+                );
+              return (
+                filenamePattern &&
+                matches(filenamePattern) &&
+                (!excludeFileNamePattern || !matches(excludeFileNamePattern))
+              );
+            },
+          )
+        )
+          return notebook.type;
+    return undefined;
+  }
+  async function openNotebook(uriOrType, data) {
+    const untitled = typeof uriOrType === "string" && !uriOrType.includes(":");
+    const uri = untitled
+      ? Uri.parse("untitled:Notebook-" + ++serial)
+      : typeof uriOrType === "string"
+        ? Uri.parse(uriOrType)
+        : uriOrType;
+    const key = uri.toString();
+    const existing = notebookDocuments.get(key);
+    if (existing) return existing;
+    if (openingNotebooks.has(key)) return openingNotebooks.get(key);
+    const notebookType =
+      (untitled ? uriOrType : notebookTypeFor(uri)) ??
+      (uri.path.endsWith(".ipynb") ? "jupyter-notebook" : undefined);
+    if (!notebookType) throw new Error(`No notebook type for ${uri}`);
+    const opening = (async () => {
+      if (!data && uri.scheme !== "untitled") {
+        await host.activateEvent("onNotebookSerializer:" + notebookType);
+        if (!notebookSerializers.has(notebookType))
+          await host.activateEvent("onNotebook:" + notebookType);
+        const entry = notebookSerializers.get(notebookType);
+        if (!entry)
+          throw new Error(`No serializer for notebook type ${notebookType}`);
+        const bytes = await api.workspace.fs.readFile(uri);
+        data = await host.scope.run(entry.ext, () =>
+          entry.serializer.deserializeNotebook(
+            bytes,
+            new api.CancellationTokenSource().token,
+          ),
+        );
+      }
+      const cells = [];
+      const notebook = {
+        uri,
+        notebookType,
+        version: 1,
+        isDirty: false,
+        isUntitled: uri.scheme === "untitled",
+        isClosed: false,
+        metadata: data?.metadata ?? {},
+        get cellCount() {
+          return cells.length;
+        },
+        cellAt: (index) => cells[index],
+        getCells: (range) =>
+          range ? cells.slice(range.start, range.end) : [...cells],
+        save: async () => false,
+      };
+      for (const [index, cell] of (data?.cells ?? []).entries()) {
+        const document = updateDocument({
+          uri: uri
+            .with({
+              scheme: "vscode-notebook-cell",
+              query: key,
+              fragment: String(index),
+            })
+            .toString(),
+          text: cell.value,
+          languageId: cell.languageId,
+        });
+        cells.push({ ...cell, index, notebook, document });
+      }
+      notebookDocuments.set(key, notebook);
+      event("workspace.onDidOpenNotebookDocument").fire(notebook);
+      return notebook;
+    })();
+    openingNotebooks.set(key, opening);
+    try {
+      return await opening;
+    } finally {
+      openingNotebooks.delete(key);
+    }
+  }
+  const notebookPreview = (notebook) => ({
+    uri: notebook.uri.toString(),
+    notebookType: notebook.notebookType,
+    label: path.basename(notebook.uri.path),
+    cells: notebook.getCells().map(({ kind, document }) => ({
+      kind,
+      languageId: document.languageId,
+      text: document.getText(),
+    })),
+  });
+  function notebookEditor(notebook, key, viewColumn = 1) {
+    if (!notebookEditors.has(key))
+      notebookEditors.set(key, {
+        notebook,
+        get selection() {
+          return this.selections[0];
+        },
+        set selection(value) {
+          this.selections = [value];
+        },
+        selections: [],
+        visibleRanges: [],
+        revealRange() {},
+        viewColumn,
+      });
+    return notebookEditors.get(key);
+  }
+  function syncNotebookEditors(tabs, activeKey, diffTab) {
+    const keys = new Set(tabs.map(({ key }) => key));
+    const resources = new Set(tabs.map(({ uri }) => uri));
+    if (diffTab?.notebookType) {
+      resources.add(diffTab.original);
+      resources.add(diffTab.modified);
+    }
+    const visible = [];
+    let active;
+    for (const tab of tabs) {
+      const notebook = notebookDocuments.get(tab.uri);
+      if (!notebook) continue;
+      const editor = notebookEditor(notebook, tab.key, tab.viewColumn);
+      editor.viewColumn = tab.viewColumn;
+      if (tab.visible) visible.push(editor);
+      if (tab.key === activeKey) active = editor;
+    }
+    if (!sameSequence(visibleNotebookEditors, visible)) {
+      visibleNotebookEditors = visible;
+      event("window.onDidChangeVisibleNotebookEditors").fire(visible);
+    }
+    if (activeNotebookEditor !== active) {
+      activeNotebookEditor = active;
+      event("window.onDidChangeActiveNotebookEditor").fire(active);
+    }
+    for (const key of reportedNotebookTabs)
+      if (!keys.has(key)) notebookEditors.delete(key);
+    for (const uri of reportedNotebookResources) {
+      const notebook = notebookDocuments.get(uri);
+      if (resources.has(uri) || !notebook) continue;
+      notebookDocuments.delete(uri);
+      notebook.isClosed = true;
+      for (const { document } of notebook.getCells()) {
+        documents.delete(document.uri.toString());
+        document.isClosed = true;
+        documentClosed.fire(document);
+      }
+      event("workspace.onDidCloseNotebookDocument").fire(notebook);
+    }
+    reportedNotebookTabs = keys;
+    reportedNotebookResources = resources;
+  }
   async function findFiles(include, exclude, max = 10000, token) {
     const root =
       typeof include === "object"
@@ -720,7 +905,7 @@ module.exports = function installRuntime(api, host) {
       configurable: true,
       enumerable: true,
     },
-    notebookDocuments: { get: () => [] },
+    notebookDocuments: { get: () => [...notebookDocuments.values()] },
     workspaceFolders: {
       get: () => {
         if (workspaceFoldersOverride !== undefined)
@@ -892,41 +1077,13 @@ module.exports = function installRuntime(api, host) {
     registerTaskProvider: (type, provider) =>
       api.tasks.registerTaskProvider(type, provider),
     registerNotebookSerializer(notebookType, serializer, options) {
-      notebookSerializers.set(notebookType, {
+      return register(notebookSerializers, notebookType, {
         serializer,
         options,
         ext: own(),
       });
-      return new Disposable(() => notebookSerializers.delete(notebookType));
     },
-    async openNotebookDocument(uriOrType, data) {
-      const uri =
-        typeof uriOrType === "string"
-          ? uriOrType.includes(":")
-            ? Uri.parse(uriOrType)
-            : Uri.file(uriOrType)
-          : uriOrType?.scheme
-            ? uriOrType
-            : Uri.parse("untitled:notebook");
-      const cells = data?.cells || [];
-      return {
-        uri,
-        notebookType:
-          typeof uriOrType === "string" && !uriOrType.includes(":")
-            ? uriOrType
-            : "jupyter-notebook",
-        version: 1,
-        isDirty: false,
-        isUntitled: uri.scheme === "untitled",
-        isClosed: false,
-        metadata: data?.metadata || {},
-        cellCount: cells.length,
-        cellAt: (index) => cells[index],
-        getCells: (range) =>
-          range ? cells.slice(range.start, range.end) : cells,
-        save: async () => true,
-      };
-    },
+    openNotebookDocument: (uriOrType, data) => openNotebook(uriOrType, data),
   });
   const saveParticipants = new Set();
   api.workspace.onWillSaveTextDocument = (listener, self, disposables) => {
@@ -1234,8 +1391,8 @@ module.exports = function installRuntime(api, host) {
     state: { get: () => ({ focused, active: focused }) },
     terminals: { get: () => terminals },
     activeTerminal: { get: () => terminals.find((t) => t._active) },
-    activeNotebookEditor: { get: () => undefined },
-    visibleNotebookEditors: { get: () => [] },
+    activeNotebookEditor: { get: () => activeNotebookEditor },
+    visibleNotebookEditors: { get: () => visibleNotebookEditors },
   });
   Object.assign(api.window, {
     tabGroups: {
@@ -1292,14 +1449,18 @@ module.exports = function installRuntime(api, host) {
               options?.viewColumn === -2 ? 2 : (options?.viewColumn ?? 1),
           });
     },
-    showNotebookDocument: async (notebook, options) => ({
-      notebook,
-      selection: undefined,
-      selections: [],
-      visibleRanges: [],
-      revealRange() {},
-      viewColumn: options?.viewColumn || 1,
-    }),
+    async showNotebookDocument(notebook, options) {
+      if (notebook.isClosed)
+        throw new Error(`Notebook ${notebook.uri} is closed`);
+      const shown = await request("showNotebook", {
+        notebook: notebookPreview(notebook),
+        options,
+      });
+      if (!shown) throw new Error(`Could not show notebook ${notebook.uri}`);
+      const editor = notebookEditor(notebook, shown.key, shown.viewColumn);
+      if (options?.selections) editor.selections = options.selections;
+      return editor;
+    },
     registerUriHandler: (handler) =>
       register(uriHandlers, own().id, {
         handleUri: scoped(handler.handleUri.bind(handler)),
@@ -1858,11 +2019,59 @@ module.exports = function installRuntime(api, host) {
           );
         });
       }
+      if (
+        id === "vscode.open" &&
+        (notebookDocuments.has(uri.toString()) || notebookTypeFor(uri))
+      )
+        return api.window.showNotebookDocument(
+          await openNotebook(uri),
+          args[1],
+        );
       return api.window.showTextDocument(uri, args[1]);
     }
     if (id === "vscode.diff") {
-      const original = await openDocument(args[0]),
-        modified = await openDocument(args[1]);
+      const [left, right] = args
+        .slice(0, 2)
+        .map((value) =>
+          typeof value === "string"
+            ? /^\w[\w+.-]*:/.test(value) && !/^[a-z]:[\\/]/i.test(value)
+              ? Uri.parse(value)
+              : Uri.file(value)
+            : value,
+        );
+      const typeFor = (uri) =>
+        notebookDocuments.get(uri.toString())?.notebookType ??
+        notebookTypeFor(uri);
+      const notebookType = typeFor(left);
+      if (notebookType && notebookType === typeFor(right)) {
+        const toSide = (notebook) => {
+          const { uri, cells } = notebookPreview(notebook);
+          return {
+            uri,
+            text: cells
+              .map(
+                ({ kind, languageId, text }, index) =>
+                  `Cell ${index + 1} · ${kind === 1 ? "Markdown" : languageId}\n${text}`,
+              )
+              .join("\n\n"),
+          };
+        };
+        const [original, modified] = await Promise.all([
+          openNotebook(left),
+          openNotebook(right),
+        ]);
+        return request("diff", {
+          original: toSide(original),
+          modified: toSide(modified),
+          notebookType,
+          title: args[2],
+          options: args[3],
+        });
+      }
+      const [original, modified] = await Promise.all([
+        openDocument(left),
+        openDocument(right),
+      ]);
       return request("diff", {
         original: { uri: original.uri.toString(), text: original.getText() },
         modified: { uri: modified.uri.toString(), text: modified.getText() },
@@ -3157,6 +3366,8 @@ module.exports = function installRuntime(api, host) {
       editorState({
         documents: values = [],
         webviewTabs = [],
+        notebookTabs = [],
+        diffTab,
         activeTabKey,
         activeUri,
         selections,
@@ -3225,7 +3436,33 @@ module.exports = function installRuntime(api, host) {
                   )
                 : new api.TabInputWebview(tab.viewType),
           })),
+          ...notebookTabs.map((tab) => ({
+            ...tab,
+            isDirty: notebookDocuments.get(tab.uri)?.isDirty ?? false,
+            input: () =>
+              new api.TabInputNotebook(Uri.parse(tab.uri), tab.notebookType),
+          })),
+          ...(diffTab
+            ? [
+                {
+                  ...diffTab,
+                  isDirty: false,
+                  input: () => {
+                    const original = Uri.parse(diffTab.original);
+                    const modified = Uri.parse(diffTab.modified);
+                    return diffTab.notebookType
+                      ? new api.TabInputNotebookDiff(
+                          original,
+                          modified,
+                          diffTab.notebookType,
+                        )
+                      : new api.TabInputTextDiff(original, modified);
+                  },
+                },
+              ]
+            : []),
         ].sort((a, b) => a.order - b.order);
+        syncNotebookEditors(notebookTabs, activeTabKey, diffTab);
         updateTabs(tabSnapshots, activeTabKey ?? activeKey);
         if (old !== activeEditor)
           event("window.onDidChangeActiveTextEditor").fire(activeEditor);

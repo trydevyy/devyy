@@ -1650,7 +1650,11 @@ function matches(ext, event) {
     (event.startsWith("onView:") &&
       Object.values(c.views || {})
         .flat()
-        .some((v) => "onView:" + v.id === event))
+        .some((v) => "onView:" + v.id === event)) ||
+    (event.startsWith("onNotebookSerializer:") &&
+      c.notebooks?.some(
+        (notebook) => "onNotebookSerializer:" + notebook.type === event,
+      ))
   );
 }
 async function activateEvent(event) {

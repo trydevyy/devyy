@@ -18,6 +18,7 @@
 - `TextEditor.insertSnippet` opens live snippet mode at explicit ranges or at every selection. The workbench handles tab stops, linked placeholders, choices, and transforms.
 - Contributed snippets and completion items from extensions and language servers use the same snippet mode. Accepting a snippet and its additional edits, such as imports, takes a single undo step.
 - `window.tabGroups` includes extension webview panels and custom editors with typed inputs, stable handles, tab change events, and close support.
+- Text comparisons, notebook previews, and notebook comparisons appear in `window.tabGroups` as `TabInputTextDiff`, `TabInputNotebook`, and `TabInputNotebookDiff`. Notebook previews and comparisons use cell content from the extension's registered serializer.
 
 ## v0.5.0 (2026-12-20)
 

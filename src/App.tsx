@@ -142,6 +142,7 @@ import {
   fileUri,
   isExtensionSavePending,
   sendExtensionEditorState,
+  publishExtensionTabsNow,
   notifyExtensionDocumentWillSave,
   queueExtensionDocumentChanges,
   sendExtensionEditorViewport,
@@ -213,6 +214,7 @@ import {
   type SearchMatch,
   type Settings,
   type Tab,
+  type NotebookPreview,
   type Workspace,
 } from "./lib/types";
 import {
@@ -298,6 +300,30 @@ function whenWorkspaceIdle(work: () => void) {
 /** The key a tab is grouped by. Kept stable so the grouping can be cached. */
 function tabPath(tab: { path: string }) {
   return tab.path;
+}
+
+function comparisonTab(document: Comparison) {
+  const key =
+    "devyy:comparison:" +
+    JSON.stringify([
+      document.source,
+      document.path,
+      document.staged,
+      document.commitHash,
+      document.parentIndex,
+      document.proposalId,
+      document.extensionInput,
+    ]);
+  const resource = `devyy-diff:/${encodeURIComponent(key)}`;
+  return {
+    key,
+    label: document.title,
+    order: -1,
+    ...(document.extensionInput ?? {
+      original: resource + "?side=original",
+      modified: resource + "?side=modified",
+    }),
+  };
 }
 
 /** A stable empty change list so the file tree does not re-sort for nothing. */
@@ -683,6 +709,8 @@ export default function App() {
     [formattedOutputText],
   );
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const comparisonRef = useRef(comparison);
+  comparisonRef.current = comparison;
   const diffRequest = useRef(0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [terminalId, setTerminalId] = useState<number | null>(null),
@@ -1684,6 +1712,7 @@ export default function App() {
           !tab.extensionUri &&
           !tab.previewKind &&
           !tab.webviewId &&
+          !tab.notebook &&
           path !== "devyy:settings"
           ? connectDocument(path, lang, tab.content)
           : false;
@@ -2065,16 +2094,20 @@ export default function App() {
       }
     };
     const reset = () => {
-      const remaining = tabsRef.current.filter((tab) => !tab.webviewId);
+      const remaining = tabsRef.current.filter(
+        (tab) => !tab.webviewId && !tab.notebook,
+      );
       tabsRef.current = remaining;
       setTabs(remaining);
-      if (activeRef.current.startsWith("devyy:webview:"))
+      if (/^devyy:(webview|notebook):/.test(activeRef.current))
         setActive(remaining.at(-1)?.path ?? "");
       clearQueuedProblems((_path, collection) => !!collection);
       setProblems((old) => old.filter((problem) => !problem.collection));
-      setComparison((document) =>
-        document?.source === "extension" ? null : document,
-      );
+      if (comparisonRef.current?.source === "extension") {
+        comparisonRef.current = null;
+        setComparison(null);
+        setDiffActive(false);
+      }
     };
     window.addEventListener("devyy-extension-event", listener);
     window.addEventListener("devyy-extension-host-reset", reset);
@@ -2093,6 +2126,7 @@ export default function App() {
             (tab) =>
               !tab.previewKind &&
               !tab.webviewId &&
+              !tab.notebook &&
               tab.path !== "devyy:settings",
           );
     const toUri = (tab: Tab) =>
@@ -2120,9 +2154,11 @@ export default function App() {
       return;
     }
     const current = managedTabs.find((tab) => tab.path === activeRef.current);
-    const activePanel = tabsRef.current.find(
-      (tab) => tab.webviewInput && tab.path === activeRef.current,
+    const activeSpecialTab = tabsRef.current.find(
+      (tab) =>
+        (tab.webviewInput || tab.notebook) && tab.path === activeRef.current,
     );
+    const diffTab = comparison ? comparisonTab(comparison) : undefined;
     const tabOrder = new Map(
       tabsRef.current.map((tab, index) => [tab.path, index]),
     );
@@ -2142,7 +2178,26 @@ export default function App() {
       webviewTabs: tabsRef.current.flatMap((tab, order) =>
         tab.webviewInput ? [{ ...tab.webviewInput, key: tab.path, order }] : [],
       ),
-      activeTabKey: activePanel?.path,
+      notebookTabs: tabsRef.current.flatMap((tab, order) =>
+        tab.notebook
+          ? [
+              {
+                uri: tab.notebook.uri,
+                notebookType: tab.notebook.notebookType,
+                label: tab.notebook.label,
+                key: tab.path,
+                order,
+                column: secondaryTabs.has(tab.path) ? 2 : 1,
+                visible: isVisible(tab),
+                viewColumn: fileSplit?.[1] === tab.path ? 2 : 1,
+              },
+            ]
+          : [],
+      ),
+      diffTab,
+      activeTabKey: diffActive
+        ? diffTab?.key
+        : (activeSpecialTab?.path ?? (current && toUri(current))),
       documents: managedTabs.map((tab) => {
         const editor = views.current.get(tab.path);
         const visible = isVisible(tab);
@@ -2185,6 +2240,7 @@ export default function App() {
     fileSplit,
     fileSplits,
     diffActive,
+    comparison,
     markdownModes,
   ]);
   useEffect(() => {
@@ -2339,17 +2395,34 @@ export default function App() {
       }
       case "closeTabs": {
         const previous = activeRef.current;
+        let closedComparison = false;
         for (const uri of p.tabs as string[]) {
+          const currentComparison = comparisonRef.current;
+          if (
+            currentComparison &&
+            comparisonTab(currentComparison).key === uri
+          ) {
+            ++diffRequest.current;
+            comparisonRef.current = null;
+            setComparison(null);
+            setDiffActive(false);
+            closedComparison = diffActive;
+            continue;
+          }
           const path =
-            tabsRef.current.find((tab) => tab.webviewId && tab.path === uri)
-              ?.path ?? pathFor(uri);
-          if (path && !(await closeTab(path))) return false;
+            tabsRef.current.find(
+              (tab) => (tab.webviewId || tab.notebook) && tab.path === uri,
+            )?.path ?? pathFor(uri);
+          if (!path) return false;
+          if (!(await closeTab(path))) return false;
         }
         const next = activeRef.current;
-        if (!p.preserveFocus && previous !== next)
+        if (!p.preserveFocus && (closedComparison || previous !== next))
           requestAnimationFrame(() => {
             if (next === activeRef.current) views.current.get(next)?.focus();
           });
+        await afterWorkspacePaint();
+        await publishExtensionTabsNow();
         return true;
       }
       case "setSelections": {
@@ -2426,14 +2499,74 @@ export default function App() {
         };
       }
       case "diff": {
-        setComparison({
+        const original = p.original as { uri: string; text: string };
+        const modified = p.modified as { uri: string; text: string };
+        const next: Comparison = {
           source: "extension",
           title: String(p.title ?? "Extension diff"),
-          original: (p.original as { text: string }).text,
-          modified: (p.modified as { text: string }).text,
-        });
-        setDiffActive(true);
+          original: original.text,
+          modified: modified.text,
+          extensionInput: {
+            original: original.uri,
+            modified: modified.uri,
+            notebookType: p.notebookType as string | undefined,
+          },
+        };
+        ++diffRequest.current;
+        comparisonRef.current = next;
+        setComparison(next);
+        if (
+          !(p.options as { preserveFocus?: boolean } | undefined)?.preserveFocus
+        )
+          setDiffActive(true);
+        await afterWorkspacePaint();
+        await publishExtensionTabsNow();
         return null;
+      }
+      case "readComparison": {
+        const current = comparisonRef.current;
+        if (!current || current.extensionInput) return null;
+        const tab = comparisonTab(current);
+        if (p.key !== tab.key) return null;
+        if (p.side === "side=original")
+          return { text: current.original, path: current.path };
+        if (p.side === "side=modified")
+          return { text: current.modified, path: current.path };
+        return null;
+      }
+      case "showNotebook": {
+        const notebook = p.notebook as NotebookPreview;
+        const key = "devyy:notebook:" + notebook.uri;
+        const options = p.options as
+          { preserveFocus?: boolean; viewColumn?: number } | undefined;
+        const previous = activeRef.current;
+        const beside =
+          (options?.viewColumn === 2 || options?.viewColumn === -2) &&
+          previous !== key &&
+          tabsRef.current.some((tab) => tab.path === previous);
+        const existing = tabsRef.current.find((tab) => tab.path === key);
+        if (!existing) {
+          tabsRef.current = [
+            ...tabsRef.current,
+            {
+              path: key,
+              notebook,
+              readOnly: true,
+              content: "",
+              saved: "",
+              modified: "",
+            },
+          ];
+          setTabs(tabsRef.current);
+        }
+        if (beside) setFileSplits((groups) => pairTabs(groups, previous, key));
+        if (!options?.preserveFocus || (!previous && !diffActive)) {
+          setActive(key);
+          activeRef.current = key;
+        }
+        await afterWorkspacePaint();
+        await publishExtensionTabsNow();
+        return { key, viewColumn: beside ? 2 : 1 };
       }
       case "applyEdit": {
         const changes = p.documents as {
@@ -3054,7 +3187,12 @@ export default function App() {
     }
     if (target?.webviewId && disposeWebview)
       void hostRequest("closeWebview", { id: target.webviewId }).catch(notify);
-    if (!target?.webviewId && !target?.previewKind && path !== "devyy:settings")
+    if (
+      !target?.webviewId &&
+      !target?.notebook &&
+      !target?.previewKind &&
+      path !== "devyy:settings"
+    )
       void closeDocument(path).catch(() => {});
     clearQueuedProblems((queuedPath) => queuedPath === path);
     setProblems((old) => old.filter((p) => p.path !== path));
@@ -4073,6 +4211,7 @@ export default function App() {
     for (const tab of [...tabsRef.current]) {
       if (
         tab.extensionUri ||
+        tab.notebook ||
         tab.content !== tab.saved ||
         tab.modified === "devyy:new"
       )
@@ -5147,6 +5286,7 @@ export default function App() {
     [workspace.root, demo],
   );
   function tabTitle(t: Tab) {
+    if (t.notebook) return t.notebook.label;
     return t.webviewId
       ? (extensionWebviews.find((view) => view.id === t.webviewId)?.title ??
           "Extension")
@@ -5356,6 +5496,16 @@ export default function App() {
               </Suspense>
             </section>
           </div>
+        ) : t.notebook ? (
+          <section className="notebook-preview" aria-label="Notebook preview">
+            {t.notebook.cells.length === 0 && <p>No cells</p>}
+            {t.notebook.cells.map(({ kind, languageId, text }, index) => (
+              <section key={index} aria-label={`Cell ${index + 1}`}>
+                <header>{kind === 1 ? "Markdown" : languageId}</header>
+                <pre>{text}</pre>
+              </section>
+            ))}
+          </section>
         ) : t.webviewId ? (
           <ExtensionWebviews
             placement="editor"
@@ -5454,7 +5604,11 @@ export default function App() {
   // shortcuts actually change.
   const aiFile = useMemo(
     () =>
-      tab && !tab.webviewId && !tab.previewKind && tab.path !== "devyy:settings"
+      tab &&
+      !tab.webviewId &&
+      !tab.notebook &&
+      !tab.previewKind &&
+      tab.path !== "devyy:settings"
         ? { path: tab.path, content: tab.content, readOnly: tab.readOnly }
         : undefined,
     [tab],
@@ -6513,7 +6667,9 @@ export default function App() {
                             ? "devyy"
                             : workspace.name}
                       </span>
-                      {(tab.webviewId || tab.path === "devyy:settings"
+                      {(tab.webviewId ||
+                      tab.notebook ||
+                      tab.path === "devyy:settings"
                         ? [tabTitle(tab)]
                         : tab.path.split("/")
                       ).map((part, i) => (
@@ -7162,6 +7318,7 @@ export default function App() {
                 <div>
                   {tab &&
                   !tab.webviewId &&
+                  !tab.notebook &&
                   !tab.previewKind &&
                   tab.path !== "devyy:settings" ? (
                     <>

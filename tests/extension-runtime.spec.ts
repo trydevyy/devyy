@@ -491,6 +491,88 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
     ),
   );
   await expect(progress).toHaveCount(0);
+
+  const workbenchRequest = (method: string, params: Record<string, unknown>) =>
+    page.evaluate(
+      ({ method, params }) => {
+        window.dispatchEvent(
+          new CustomEvent("devyy-extension-event", {
+            detail: {
+              event: "workbenchRequest",
+              payload: {
+                id: "fixture." + method,
+                extension: "fixture.runtime",
+                method,
+                params,
+              },
+            },
+          }),
+        );
+      },
+      { method, params },
+    );
+  const latestEditorState = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            runtimeRequests: {
+              method: string;
+              params: Record<string, unknown>;
+            }[];
+          }
+        ).runtimeRequests
+          .filter(({ method }) => method === "editorState")
+          .at(-1)?.params,
+    );
+  const notebook = {
+    uri: "file:///sample.cells",
+    label: "sample.cells",
+    notebookType: "fixture.cells",
+    cells: [{ kind: 2, languageId: "python", text: "print('notebook')" }],
+  };
+  await workbenchRequest("showNotebook", { notebook });
+  await expect(
+    page.getByRole("region", { name: "Notebook preview" }),
+  ).toContainText("print('notebook')");
+  const notebookKey = "devyy:notebook:" + notebook.uri;
+  await expect.poll(latestEditorState).toMatchObject({
+    activeTabKey: notebookKey,
+    notebookTabs: [
+      {
+        key: notebookKey,
+        uri: notebook.uri,
+        notebookType: notebook.notebookType,
+      },
+    ],
+  });
+  const modified = "file:///modified.cells";
+  await workbenchRequest("diff", {
+    original: { uri: notebook.uri, text: "old cell" },
+    modified: { uri: modified, text: "new cell" },
+    notebookType: notebook.notebookType,
+    title: "Notebook changes",
+  });
+  const diff = page.getByRole("tab", { name: "Notebook changes" });
+  await expect(diff).toHaveAttribute("aria-selected", "true");
+  await expect.poll(latestEditorState).toMatchObject({
+    diffTab: {
+      original: notebook.uri,
+      modified,
+      notebookType: notebook.notebookType,
+    },
+  });
+  const { diffTab } = (await latestEditorState()) as {
+    diffTab: { key: string };
+  };
+  await workbenchRequest("closeTabs", { tabs: [diffTab.key] });
+  await expect(diff).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "sample.cells" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await workbenchRequest("closeTabs", { tabs: [notebookKey] });
+  await expect(page.getByRole("tab", { name: "sample.cells" })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 test("chrome suppresses selection and overscroll while documents, output and controls remain usable", async ({

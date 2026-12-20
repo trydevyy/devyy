@@ -138,6 +138,10 @@ export async function notifyExtensionDocumentWillSave(document: {
 export function isExtensionSavePending(saveId: unknown, path: string | null) {
   return typeof saveId === "number" && pendingSaves.get(saveId) === path;
 }
+export async function publishExtensionTabsNow() {
+  if (inFlight) await inFlight.catch(() => {});
+  await flushEditorState();
+}
 async function flushEditorState() {
   const pending = state;
   if (!running || !pending) return;
