@@ -15,6 +15,7 @@
 - Extensions receive selection changes with keyboard, mouse, or command reasons when known. Split panes expose tab groups with stable tab handles, and repeated snapshots leave selection, viewport, and tab listeners idle.
 - Extension range reveals scroll the intended split pane without moving the caret, changing focus, or opening hidden tabs. All four reveal modes are supported.
 - `showTextDocument` reuses existing document objects and returns the editor with its requested selection applied. Opening beside another editor can preserve that editor’s focus.
+- `TextEditor.insertSnippet` opens live snippet mode at explicit ranges or at every selection. The workbench handles tab stops, linked placeholders, choices, and transforms.
 
 ## v0.5.0 (2026-12-20)
 

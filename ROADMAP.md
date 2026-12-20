@@ -10,6 +10,7 @@
 - [x] Run text-document save participants with asynchronous edits, version checks, and a shared timeout.
 - [x] Deliver incremental text-document transactions, UTF-16 ranges, undo and redo reasons, and save-state events.
 - [x] Report selection origins, deduplicate viewport and selection events, and keep tab handles stable across split changes.
+- [x] Insert extension templates into live snippet sessions across all editor selections.
 - [x] Reveal extension text ranges without moving the caret or taking focus, and return placed editors with their initial selection from `showTextDocument`.
 - [ ] Reproduce the reported Windows host exit and verify GitLens and Error Lens activation with their real packages.
 - [ ] Track stable API coverage against a pinned VS Code API version and verify behavior through the workbench on macOS, Linux, and Windows.
@@ -201,8 +202,9 @@ While Devyy exposes `TextEditor`, `TextDocument`, and `TextEditorEdit` across th
   - _Impact_: GitLens inline blame annotations, Error Lens inline diagnostics, Rainbow Brackets, and Todo Tree gutter flags.
 
 - **Snippet Controller & Tabstop Traversal (`TextEditor.insertSnippet`)**:
-  - _Extension Host_: Basic text insertion is supported via edits.
-  - _Devyy Gaps_: Tabstop navigation (`$1`, `$2`, `$0`), placeholder default values (`${1:default}`), nested tabstops, choice selections (`${1|one,two,three|}`), variable transformations (`${TM_FILENAME/(.*)/$1/}`), and active snippet cursor linked-mode sessions in CodeMirror.
+  - _Extension Host_: Sends the original template, all insertion ranges, and whitespace and undo options.
+  - _Devyy Integration_: CodeMirror tracks tab stops, nested placeholders, linked selections, choices, and transforms for direct extension insertion.
+  - _Devyy Gaps_: Use the same engine for contributed and LSP completion snippets, and verify newer transform formats and native clipboard variables across platforms.
   - _Impact_: Modern snippet packs, Emmet abbreviations, and language snippet expansions.
 
 - **Editor Viewport & Scroll Control (`TextEditor.revealRange`)**:

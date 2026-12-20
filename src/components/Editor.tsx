@@ -69,6 +69,7 @@ import { tags } from "@lezer/highlight";
 import { extensionLanguageFeature } from "../lib/extensionHost";
 import { languageRequest } from "../lib/native";
 import { devyySearch } from "../lib/findPanel";
+import { liveSnippetEditing } from "../lib/editorSnippets";
 import { closeSearchPanel } from "@codemirror/search";
 import { type LspDiagnostic, type Position, type Settings } from "../lib/types";
 import {
@@ -679,6 +680,7 @@ function Editor(props: EditorProps) {
           }),
           history(),
           EditorState.allowMultipleSelections.of(true),
+          liveSnippetEditing,
           rectangularSelection(),
           crosshairCursor(),
           lintGutter(),

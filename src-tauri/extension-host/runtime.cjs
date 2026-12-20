@@ -465,19 +465,37 @@ module.exports = function installRuntime(api, host) {
       insertSnippet: async (snippet, location, options) => {
         const raw =
           typeof snippet === "string" ? snippet : (snippet?.value ?? "");
-        const text = raw
-          .replace(/\$\{\d+\|([^,|]+)[^}]*\|\}/g, "$1")
-          .replace(/\$\{\d+:([^}]*)\}/g, "$1")
-          .replace(/\$\d+|\$\{\d+\}/g, "")
-          .replace(/\$\{TM_SELECTED_TEXT(:[^}]*)?\}/g, "");
-        const loc = location
-          ? location instanceof Position
-            ? new Range(location, location)
-            : location
-          : editor.selection || new Range(0, 0, 0, 0);
-        return editor.edit((edit) => {
-          edit.replace(loc, text);
-        }, options);
+        const locations =
+          location === undefined
+            ? editor.selections
+            : Array.isArray(location)
+              ? location
+              : [location];
+        const ranges = locations.map((loc) => {
+          const { start, end } =
+            loc instanceof Position ? new Range(loc, loc) : loc;
+          return { start, end };
+        });
+        const textBefore = doc.getText();
+        const result = await request("insertSnippet", {
+          uri: key,
+          fileName: doc.fileName,
+          template: raw,
+          ranges,
+          textBefore,
+          options,
+        });
+        if (!result) return false;
+        if (!doc.isClosed && doc.getText() === textBefore)
+          updateDocument({
+            uri: key,
+            text: result.text,
+            languageId: doc.languageId,
+            isDirty: true,
+          });
+        if (!doc.isClosed && doc.getText() === result.text)
+          makeEditor(doc, { selections: result.selections });
+        return true;
       },
       revealRange: (r, revealType = 0) => {
         void request("revealRange", {

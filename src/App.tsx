@@ -57,6 +57,7 @@ import {
 } from "react";
 import { EditorView } from "@codemirror/view";
 import { EditorSelection, type Transaction } from "@codemirror/state";
+import { insertEditorSnippet } from "./lib/editorSnippets";
 import { openSearchPanel } from "@codemirror/search";
 import { undo, redo, selectAll } from "@codemirror/commands";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -2356,6 +2357,42 @@ export default function App() {
           typeof p.revealType === "number" ? p.revealType : 0,
         );
         return null;
+      }
+      case "insertSnippet": {
+        const path = pathFor(String(p.uri));
+        const view = path ? views.current.get(path) : undefined;
+        if (
+          !path ||
+          !view?.scrollDOM.clientHeight ||
+          view.state.sliceDoc() !== p.textBefore
+        )
+          return false;
+        const ranges = p.ranges as {
+          start: { line: number; character: number };
+          end: { line: number; character: number };
+        }[];
+        const workspaceRoot = wsRef.current.root;
+        const applied = await insertEditorSnippet(
+          view,
+          String(p.template),
+          ranges.map(({ start, end }) => ({
+            from: offset(view, start),
+            to: offset(view, end),
+          })),
+          {
+            path: typeof p.fileName === "string" ? p.fileName : path,
+            workspaceRoot: workspaceRoot === "demo" ? undefined : workspaceRoot,
+          },
+          p.options as Parameters<typeof insertEditorSnippet>[4],
+        );
+        if (!applied) return false;
+        return {
+          text: view.state.sliceDoc(),
+          selections: view.state.selection.ranges.map(({ anchor, head }) => ({
+            anchor: toPosition(view, anchor),
+            active: toPosition(view, head),
+          })),
+        };
       }
       case "diff": {
         setComparison({

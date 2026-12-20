@@ -246,26 +246,35 @@ module.exports = function installTypes(api) {
       return this;
     }
     appendPlaceholder(value, n = this.index++) {
-      const val =
-        typeof value === "function" ? value(new SnippetString()).value : value;
+      const val = this.defaultText(value);
       this.value += "${" + n + ":" + val + "}";
       return this;
     }
     appendChoice(values, n = this.index++) {
-      this.value += "${" + n + "|" + values.join(",") + "|}";
+      this.value +=
+        "${" +
+        n +
+        "|" +
+        values.map((value) => value.replace(/[,|\\]/g, "\\$&")).join(",") +
+        "|}";
       return this;
     }
     appendVariable(name, defaultValue) {
       if (defaultValue !== undefined) {
-        const val =
-          typeof defaultValue === "function"
-            ? defaultValue(new SnippetString()).value
-            : defaultValue;
+        const val = this.defaultText(defaultValue);
         this.value += "${" + name + ":" + val + "}";
       } else {
         this.value += "${" + name + "}";
       }
       return this;
+    }
+    defaultText(value) {
+      if (typeof value !== "function") return value.replace(/[$}\\]/g, "\\$&");
+      const nested = new SnippetString();
+      nested.index = this.index;
+      value(nested);
+      this.index = nested.index;
+      return nested.value;
     }
   }
   class CompletionItem {

@@ -164,6 +164,120 @@ async function request(
   return response.result;
 }
 
+test("extension snippets link placeholders across cursors and apply choices and transforms", async ({
+  page,
+}) => {
+  await fixture(page);
+  const uri = "memory:/example.ts";
+  await request(page, "showDocument", {
+    uri,
+    text: "one\ntwo",
+    languageId: "typescript",
+  });
+  const editor = page.locator(
+    '.editor-document[data-path="memory:/example.ts"] .cm-content',
+  );
+  const ranges = [0, 1].map((line) => ({
+    start: { line, character: 0 },
+    end: { line, character: 3 },
+  }));
+  const insertion = {
+    uri,
+    textBefore: "one\ntwo",
+    ranges,
+    template:
+      "${1:tag}:$1:${1/(.*)/${1:/upcase}/} ${2|left,right|} ${TM_SELECTED_TEXT} $0",
+  };
+  expect(
+    await request(page, "insertSnippet", { ...insertion, textBefore: "stale" }),
+  ).toBe(false);
+  const inserted = await request(page, "insertSnippet", insertion);
+  expect(inserted).toMatchObject({
+    text: "tag:tag:TAG left one \ntag:tag:TAG left two ",
+    selections: Array.from({ length: 4 }, () => expect.any(Object)),
+  });
+  await editor.press("x");
+  await expect(editor).toContainText("x:x:TAG left one");
+  await expect(editor).toContainText("x:x:TAG left two");
+  await editor.press("Tab");
+  await expect(editor).toContainText("x:x:X left one");
+  await expect(editor).toContainText("x:x:X left two");
+  await page.getByLabel("Snippet choice").selectOption("right");
+  await expect(editor).toContainText("x:x:X right one");
+  await expect(editor).toContainText("x:x:X right two");
+  await editor.press("Tab");
+  await expect(page.getByLabel("Snippet choice")).toHaveCount(0);
+  await editor.press("!");
+  await expect(editor).toContainText("right one !");
+  await expect(editor).toContainText("right two !");
+});
+
+test("adjacent snippet tab stops advance and snippet insertion has its own undo step", async ({
+  page,
+}) => {
+  await fixture(page);
+  const uri = "memory:/adjacent.txt";
+  await request(page, "showDocument", { uri, text: "  existing" });
+  const editor = page.locator(
+    '.editor-document[data-path="memory:/adjacent.txt"] .cm-content',
+  );
+  const position = { line: 0, character: 2 };
+  const ranges = [{ start: position, end: position }];
+  const inserted = await request(page, "insertSnippet", {
+    uri,
+    textBefore: "  existing",
+    ranges,
+    template: "first\nend",
+    options: { keepWhitespace: true },
+  });
+  expect(inserted).toMatchObject({ text: "  first\nendexisting" });
+  await editor.press(`${mod}+z`);
+  await expect(editor).toHaveText("  existing");
+  expect(
+    await request(page, "insertSnippet", {
+      uri,
+      textBefore: "  existing",
+      ranges,
+      template: "$1$2$0",
+    }),
+  ).toBeTruthy();
+  await editor.press("a");
+  await editor.press("Tab");
+  await editor.press("b");
+  await editor.press("Tab");
+  await editor.press("c");
+  await expect(editor).toHaveText("  abcexisting");
+});
+
+test("nested snippet placeholders can be entered or replaced as a group", async ({
+  page,
+}) => {
+  await fixture(page);
+  const uri = "memory:/nested.txt";
+  await request(page, "showDocument", { uri, text: "" });
+  const editor = page.locator(
+    '.editor-document[data-path="memory:/nested.txt"] .cm-content',
+  );
+  const position = { line: 0, character: 0 };
+  expect(
+    await request(page, "insertSnippet", {
+      uri,
+      textBefore: "",
+      ranges: [{ start: position, end: position }],
+      template: "${1:outer ${2:inner}} ${3:last}$0",
+    }),
+  ).toBeTruthy();
+  await editor.press("Tab");
+  await editor.press("x");
+  await expect(editor).toHaveText("outer x last");
+  await editor.press("Shift+Tab");
+  await editor.press("y");
+  await expect(editor).toHaveText("y last");
+  await editor.press("Tab");
+  await editor.press("z");
+  await expect(editor).toHaveText("y z");
+});
+
 test("extension reveals scroll their split pane without changing selection or focus", async ({
   page,
 }) => {

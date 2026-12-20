@@ -1858,6 +1858,78 @@ test(
   },
 );
 
+test(
+  "insertSnippet sends live templates and all default selections to the editor",
+  { timeout: 8000 },
+  async (t) => {
+    const f = await fixture(t);
+    const ext = await f.extension(
+      "live-snippet",
+      { activationEvents: ["*"] },
+      `
+    const { window, commands, SnippetString } = require('vscode');
+    exports.activate = ({ subscriptions }) => {
+      subscriptions.push(commands.registerCommand('snippet.insert', async () => {
+        const editor = window.activeTextEditor;
+        const snippet = new SnippetString()
+          .appendPlaceholder(nested => nested.appendTabstop())
+          .appendTabstop()
+          .appendChoice(['a,b', 'c|d'])
+          .appendVariable('TM_SELECTED_TEXT');
+        const success = await editor.insertSnippet(snippet, undefined, { undoStopAfter: false });
+        return { success, text: editor.document.getText(), selection: editor.selection.active.character };
+      }));
+    };
+    `,
+    );
+    const statuses = await f.request("initialize", {
+      extensions: [ext],
+      storageRoot: path.join(f.root, "state"),
+    });
+    assert.equal(statuses[0].status, "active", statuses[0].error);
+    const uri = "memory:/snippets.txt";
+    const selections = [0, 1].map((line) => ({
+      anchor: { line, character: 0 },
+      active: { line, character: 1 },
+    }));
+    await f.request("editorState", {
+      documents: [{ uri, text: "a\nb", selections }],
+      activeUri: uri,
+    });
+    const inserting = f.request("command", { id: "snippet.insert" });
+    const insert = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "insertSnippet",
+    );
+    assert.deepEqual(insert.params, {
+      uri,
+      fileName:
+        process.platform === "win32" ? "\\snippets.txt" : "/snippets.txt",
+      template: "${1:$2}$3${4|a\\,b,c\\|d|}${TM_SELECTED_TEXT}",
+      ranges: selections.map(({ anchor, active }) => ({
+        start: anchor,
+        end: active,
+      })),
+      textBefore: "a\nb",
+      options: { undoStopAfter: false },
+    });
+    const position = { line: 0, character: 2 };
+    await f.request("workbenchResponse", {
+      id: insert.id,
+      result: {
+        text: "expanded",
+        selections: [{ anchor: position, active: position }],
+      },
+    });
+    assert.deepEqual(await inserting, {
+      success: true,
+      text: "expanded",
+      selection: 2,
+    });
+  },
+);
+
 test("extensions can subclass Uri and round-trip non-HTTP URI components", async (t) => {
   const f = await fixture(t);
   const ext = await f.extension(
