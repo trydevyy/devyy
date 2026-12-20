@@ -123,12 +123,16 @@ module.exports = function installTypes(api) {
     constructor() {
       this.edits = new Map();
       this.fileOperations = [];
+      this.editGroups = [new Map()];
     }
     set(uri, edits) {
       const list = Array.isArray(edits)
         ? edits.map((e) => (Array.isArray(e) ? e[0] : e))
         : [edits];
-      this.edits.set(uri.toString(), [uri, list]);
+      const key = uri.toString();
+      this.edits.set(key, [uri, list]);
+      for (const group of this.editGroups) group.delete(key);
+      this.editGroups.at(-1).set(key, [uri, list]);
     }
     get(uri) {
       return this.edits.get(uri.toString())?.[1] || [];
@@ -143,7 +147,11 @@ module.exports = function installTypes(api) {
       return this.edits.size;
     }
     replace(uri, r, t) {
-      this.set(uri, [...this.get(uri), TextEdit.replace(r, t)]);
+      const key = uri.toString();
+      const edit = TextEdit.replace(r, t);
+      this.edits.set(key, [uri, [...this.get(uri), edit]]);
+      const group = this.editGroups.at(-1);
+      group.set(key, [uri, [...(group.get(key)?.[1] ?? []), edit]]);
     }
     insert(uri, p, t) {
       this.replace(uri, new Range(p, p), t);
@@ -153,12 +161,15 @@ module.exports = function installTypes(api) {
     }
     createFile(uri, options) {
       this.fileOperations.push({ kind: "create", uri, options });
+      this.editGroups.push(new Map());
     }
     deleteFile(uri, options) {
       this.fileOperations.push({ kind: "delete", uri, options });
+      this.editGroups.push(new Map());
     }
     renameFile(oldUri, newUri, options) {
       this.fileOperations.push({ kind: "rename", oldUri, newUri, options });
+      this.editGroups.push(new Map());
     }
     get hasFileOperations() {
       return this.fileOperations.length > 0;

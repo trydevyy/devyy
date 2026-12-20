@@ -3493,6 +3493,23 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         }
         return v.workspace.applyEdit(edit);
       });
+      v.commands.registerCommand('tabs.orderedFiles', async () => {
+        const folder = v.workspace.workspaceFolders[0].uri;
+        const created = v.Uri.joinPath(folder, 'ordered-created.txt');
+        const destination = v.Uri.joinPath(folder, 'ordered-destination.txt');
+        const notebook = v.Uri.joinPath(folder, 'ordered.cells');
+        const edit = new v.WorkspaceEdit();
+        edit.createFile(created);
+        edit.insert(created, new v.Position(0, 0), 'created text');
+        edit.renameFile(v.Uri.joinPath(folder, 'ordered-source.txt'), destination);
+        edit.insert(destination, new v.Position(0, 4), ' edited');
+        edit.insert(created, new v.Position(0, 12), ' again');
+        edit.renameFile(v.Uri.joinPath(folder, 'ordered-original.cells'), notebook);
+        edit.set(notebook, [v.NotebookEdit.insertCells(0, [
+          new v.NotebookCellData(v.NotebookCellKind.Markup, 'edited after rename', 'markdown'),
+        ])]);
+        return v.workspace.applyEdit(edit);
+      });
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
         const input = tab?.input;
@@ -3941,6 +3958,47 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   assert.deepEqual(read.params, { key, side: "side=original" });
   await reply(read, { text: "original snapshot", path: "src/hello world.ts" });
   assert.equal(await reading, "original snapshot");
+  await writeFile(path.join(f.root, "ordered-source.txt"), "seed");
+  await writeFile(
+    path.join(f.root, "ordered-original.cells"),
+    "serialized cell",
+  );
+  const ordered = command("tabs.orderedFiles");
+  for (const [file, text] of [
+    ["ordered-created.txt", ""],
+    ["ordered-destination.txt", "seed"],
+  ]) {
+    const request = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" &&
+        payload.method === "applyEdit" &&
+        payload.params.documents.some(({ uri }) => uri.endsWith("/" + file)),
+    );
+    assert.equal(await readFile(path.join(f.root, file), "utf8"), text);
+    await f.request("readDocument", { uri: request.params.documents[0].uri });
+    await reply(request, true);
+  }
+  assert.equal(await ordered, true);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ text }) => text),
+    ["edited after rename", "serialized cell"],
+  );
+  assert.equal(
+    await command("tabs.read", [
+      pathToFileURL(path.join(f.root, "ordered-created.txt")).href,
+    ]),
+    "created text again",
+  );
+  assert.equal(
+    await command("tabs.read", [
+      pathToFileURL(path.join(f.root, "ordered-destination.txt")).href,
+    ]),
+    "seed edited",
+  );
+  await assert.rejects(readFile(path.join(f.root, "ordered-source.txt")), {
+    code: "ENOENT",
+  });
   await assert.rejects(
     f.request("notebookEdit", {
       ...identity,

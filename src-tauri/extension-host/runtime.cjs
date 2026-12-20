@@ -1006,6 +1006,96 @@ module.exports = function installRuntime(api, host) {
     if (eol) text = text.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
     return { cell, textBefore, text, changes };
   }
+  function fileOperationTouches(op, uri) {
+    const targets = op.kind === "rename" ? [op.oldUri, op.newUri] : [op.uri];
+    return targets.some((target) => {
+      const resource = Uri.revive(target);
+      if (
+        uri.scheme !== resource.scheme ||
+        uri.authority !== resource.authority
+      )
+        return false;
+      const paths =
+        uri.scheme === "file" && process.platform === "win32"
+          ? path.win32
+          : path.posix;
+      const relative = paths.relative(resource.path, uri.path);
+      return (
+        relative === "" ||
+        (!paths.isAbsolute(relative) &&
+          relative !== ".." &&
+          !relative.startsWith(".." + paths.sep))
+      );
+    });
+  }
+  const isNotebookEdit = ([uri, edits]) =>
+    uri.scheme === "vscode-notebook-cell" ||
+    edits.some((entry) => entry instanceof api.NotebookEdit);
+  async function applyOrderedWorkspaceEdit(edit) {
+    const operations = [...edit.fileOperations];
+    const groups = edit.editGroups.map((group) =>
+      [...group.values()].filter(([, edits]) => edits.length),
+    );
+    const alreadyEdited = [];
+    for (const [index, operation] of operations.entries()) {
+      alreadyEdited.push(...groups[index].map(([uri]) => uri));
+      if (
+        alreadyEdited.some((uri) => fileOperationTouches(operation, uri)) ||
+        [...notebookDocuments.values()].some(({ uri }) =>
+          fileOperationTouches(operation, uri),
+        ) ||
+        [...managedUris].some((uri) =>
+          fileOperationTouches(operation, Uri.parse(uri)),
+        )
+      )
+        return false;
+    }
+    const completed = [];
+    for (let index = 0; index < groups.length; index++) {
+      const entries = groups[index];
+      for (const [uri, edits] of entries) {
+        if (
+          edits.some((entry) => entry instanceof api.NotebookEdit) &&
+          !notebookDocuments.has(uri.toString()) &&
+          completed.some((op) => fileOperationTouches(op, uri))
+        )
+          await openNotebook(uri);
+      }
+      if (entries.length) {
+        for (const [uri, edits] of entries)
+          if (!isNotebookEdit([uri, edits]) && !documents.has(uri.toString()))
+            await openDocument(uri);
+        const applied = entries.some(isNotebookEdit)
+          ? await applyMixedNotebookEdit(entries, [])
+          : await applyEdits({
+              documents: entries.map(([uri, edits]) => ({
+                uri: uri.toString(),
+                edits,
+                textBefore: documents.get(uri.toString())?.getText(),
+              })),
+            });
+        if (!applied) return false;
+      }
+      const operation = operations[index];
+      if (operation) {
+        const openResources = [
+          ...[...notebookDocuments.values()].map(({ uri }) => uri),
+          ...[...managedUris].map((uri) => Uri.parse(uri)),
+          ...[...documents.values()]
+            .filter(({ isDirty }) => isDirty)
+            .map(({ uri }) => uri),
+        ];
+        if (openResources.some((uri) => fileOperationTouches(operation, uri)))
+          return false;
+        const applied = await runtime.methods.fileOperations({
+          files: [operation],
+          reportApplied: true,
+        });
+        completed.push(...applied);
+      }
+    }
+    return true;
+  }
   async function applyMixedNotebookEdit(entries, files) {
     const structures = [];
     const sources = [];
@@ -1039,33 +1129,12 @@ module.exports = function installRuntime(api, host) {
       ...[...notebookDocuments.values()].map(({ uri }) => uri),
       ...textDocuments.map(({ uri }) => Uri.parse(uri)),
     ];
-    for (const op of files) {
-      const targets = op.kind === "rename" ? [op.oldUri, op.newUri] : [op.uri];
-      if (
-        targets.some((target) => {
-          const resource = Uri.revive(target);
-          return protectedResources.some((uri) => {
-            if (
-              uri.scheme !== resource.scheme ||
-              uri.authority !== resource.authority
-            )
-              return false;
-            const paths =
-              uri.scheme === "file" && process.platform === "win32"
-                ? path.win32
-                : path.posix;
-            const relative = paths.relative(resource.path, uri.path);
-            return (
-              relative === "" ||
-              (!paths.isAbsolute(relative) &&
-                relative !== ".." &&
-                !relative.startsWith(".." + paths.sep))
-            );
-          });
-        })
+    if (
+      files.some((op) =>
+        protectedResources.some((uri) => fileOperationTouches(op, uri)),
       )
-        return false;
-    }
+    )
+      return false;
     const states = [...notebooks].map((notebook) =>
       notebookState.get(notebook),
     );
@@ -1686,12 +1755,16 @@ module.exports = function installRuntime(api, host) {
     async applyEdit(edit) {
       const entries = edit.entries();
       if (
-        entries.some(
-          ([uri, edits]) =>
-            uri.scheme === "vscode-notebook-cell" ||
-            edits.some((entry) => entry instanceof api.NotebookEdit),
+        edit.fileOperations.some((op) =>
+          entries.some(
+            ([uri, edits]) => edits.length && fileOperationTouches(op, uri),
+          ),
         )
       ) {
+        await Promise.resolve();
+        return applyOrderedWorkspaceEdit(edit).catch(() => false);
+      }
+      if (entries.some(isNotebookEdit)) {
         await Promise.resolve();
         return applyMixedNotebookEdit(entries, edit.fileOperations);
       }
@@ -4014,7 +4087,19 @@ module.exports = function installRuntime(api, host) {
             files: deleted.map((uri) => Uri.parse(uri)),
           });
       },
-      async fileOperations({ files = [] }) {
+      async fileOperations({ files = [], reportApplied = false }) {
+        const applied = [];
+        const record = (operation) => {
+          if (!reportApplied) return;
+          for (const [key, document] of documents) {
+            if (!fileOperationTouches(operation, document.uri)) continue;
+            documents.delete(key);
+            editorModels.delete(key);
+            document.isClosed = true;
+            documentClosed.fire(document);
+          }
+          applied.push(operation);
+        };
         for (const op of files) {
           const revive = (u) => Uri.revive(u);
           if (op.kind === "create") {
@@ -4033,6 +4118,7 @@ module.exports = function installRuntime(api, host) {
                 continue;
               throw error;
             }
+            record(op);
             event("workspace.onDidCreateFiles").fire({ files: [u] });
           } else if (op.kind === "delete") {
             const u = revive(op.uri);
@@ -4046,6 +4132,7 @@ module.exports = function installRuntime(api, host) {
                 continue;
               throw error;
             }
+            record(op);
             event("workspace.onDidDeleteFiles").fire({ files: [u] });
           } else if (op.kind === "rename") {
             const oldUri = revive(op.oldUri),
@@ -4061,12 +4148,13 @@ module.exports = function installRuntime(api, host) {
                 continue;
               throw error;
             }
+            record(op);
             event("workspace.onDidRenameFiles").fire({
               files: [{ oldUri, newUri }],
             });
           }
         }
-        return true;
+        return reportApplied ? applied : true;
       },
       workbenchResponse({ id, result, error }) {
         const entry = pending.get(id);
