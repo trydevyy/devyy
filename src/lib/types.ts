@@ -29,6 +29,7 @@ export interface Tab {
   path: string;
   extensionUri?: string;
   webviewId?: string;
+  webviewInput?: { label: string; viewType: string; resourceUri?: string };
   previewKind?: import("./filePreview").FilePreviewKind;
   languageId?: string;
   readOnly?: boolean;

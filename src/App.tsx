@@ -2008,11 +2008,20 @@ export default function App() {
       ) {
         const id = String(payload.id),
           path = `devyy:webview:${id}`;
-        const existing = tabsRef.current.some((tab) => tab.webviewId === id);
+        const webviewInput = {
+          label: String(payload.title ?? id),
+          viewType: String(payload.viewType ?? id),
+          resourceUri:
+            typeof payload.resourceUri === "string"
+              ? payload.resourceUri
+              : undefined,
+        };
+        const existing = tabsRef.current.find((tab) => tab.webviewId === id);
         if (!existing) {
           const next: Tab = {
             path,
             webviewId: id,
+            webviewInput,
             readOnly: true,
             content: "",
             saved: "",
@@ -2024,6 +2033,15 @@ export default function App() {
             setActive(path);
             activeRef.current = path;
           }
+        } else if (
+          existing.webviewInput?.label !== webviewInput.label ||
+          existing.webviewInput?.viewType !== webviewInput.viewType ||
+          existing.webviewInput?.resourceUri !== webviewInput.resourceUri
+        ) {
+          tabsRef.current = tabsRef.current.map((tab) =>
+            tab === existing ? { ...tab, webviewInput } : tab,
+          );
+          setTabs(tabsRef.current);
         }
       }
       if (message.event === "focusWebview" && !payload.preserveFocus) {
@@ -2102,6 +2120,12 @@ export default function App() {
       return;
     }
     const current = managedTabs.find((tab) => tab.path === activeRef.current);
+    const activePanel = tabsRef.current.find(
+      (tab) => tab.webviewInput && tab.path === activeRef.current,
+    );
+    const tabOrder = new Map(
+      tabsRef.current.map((tab, index) => [tab.path, index]),
+    );
     const secondaryTabs = new Set(fileSplits.map((group) => group[1]));
     const options = {
       tabSize: settings.tabSize,
@@ -2115,6 +2139,10 @@ export default function App() {
         : 0,
     };
     sendExtensionEditorState({
+      webviewTabs: tabsRef.current.flatMap((tab, order) =>
+        tab.webviewInput ? [{ ...tab.webviewInput, key: tab.path, order }] : [],
+      ),
+      activeTabKey: activePanel?.path,
       documents: managedTabs.map((tab) => {
         const editor = views.current.get(tab.path);
         const visible = isVisible(tab);
@@ -2127,6 +2155,7 @@ export default function App() {
           options,
           viewColumn: fileSplit?.[1] === tab.path ? 2 : 1,
           tabColumn: secondaryTabs.has(tab.path) ? 2 : 1,
+          tabOrder: tabOrder.get(tab.path),
           selectionKind: editor ? editorSelectionKind(editor) : undefined,
           selections: editor?.state.selection.ranges.map((range) => ({
             anchor: toPosition(editor, range.anchor),
@@ -2311,7 +2340,9 @@ export default function App() {
       case "closeTabs": {
         const previous = activeRef.current;
         for (const uri of p.tabs as string[]) {
-          const path = pathFor(uri);
+          const path =
+            tabsRef.current.find((tab) => tab.webviewId && tab.path === uri)
+              ?.path ?? pathFor(uri);
           if (path && !(await closeTab(path))) return false;
         }
         const next = activeRef.current;

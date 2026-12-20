@@ -607,6 +607,7 @@ function makeWebview(
   ext = own(),
   viewKind = "panel",
   placement = {},
+  input = {},
 ) {
   if (typeof placement === "number") placement = { viewColumn: placement };
   placement ??= {};
@@ -632,6 +633,8 @@ function makeWebview(
       html: record.html,
       enableScripts: !!record.options.enableScripts,
       viewKind,
+      viewType: panel.viewType,
+      resourceUri: input.resourceUri,
       viewColumn: panel.viewColumn,
       preserveFocus: !!placement.preserveFocus,
       extension: ext.id,
@@ -705,7 +708,7 @@ function makeWebview(
   };
   const panel = {
     webview,
-    viewType: id,
+    viewType: input.viewType ?? id,
     viewColumn: placement.viewColumn ?? 1,
     iconPath: undefined,
     description: undefined,
@@ -1269,6 +1272,7 @@ const api = {
         own(),
         "panel",
         _column,
+        { viewType: type },
       ),
     registerWebviewViewProvider(id, provider, options) {
       const ext = own();

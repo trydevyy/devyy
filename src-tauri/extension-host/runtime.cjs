@@ -1122,23 +1122,23 @@ module.exports = function installRuntime(api, host) {
     );
     const previousTabs = new Map(
       previousGroups.flatMap((group) =>
-        group.tabs.map((tab) => [tab.input.uri.toString(), tab]),
+        group.tabs.map((tab) => [tabModels.get(tab).key, tab]),
       ),
     );
     const groupEntries = new Map([[primaryTabGroup, []]]);
-    for (const { doc, value } of snapshots) {
-      const column = value.tabColumn === 2 ? 2 : 1;
+    for (const entry of snapshots) {
+      const column = entry.column === 2 ? 2 : 1;
       let group = groupsByColumn.get(column);
       if (!group) {
         group = makeTabGroup(column);
         groupsByColumn.set(column, group);
       }
       if (!groupEntries.has(group)) groupEntries.set(group, []);
-      groupEntries.get(group).push({ doc, visible: value.visible !== false });
+      groupEntries.get(group).push(entry);
     }
     tabGroups = Object.freeze([...groupEntries.keys()]);
     const focusedGroup = [...groupEntries].find(([, entries]) =>
-      entries.some(({ doc }) => doc.uri.toString() === activeKey),
+      entries.some(({ key }) => key === activeKey),
     )?.[0];
     activeTabGroup =
       focusedGroup ??
@@ -1147,41 +1147,40 @@ module.exports = function installRuntime(api, host) {
     const tabs = { opened: [], closed: [], changed: new Set() };
     for (const [group, entries] of groupEntries) {
       const selected =
-        entries.find(({ doc }) => doc.uri.toString() === activeKey) ??
+        entries.find(({ key }) => key === activeKey) ??
         entries.find(({ visible }) => visible);
       const next = entries.map((entry) => {
-        const { doc } = entry;
-        const key = doc.uri.toString();
-        const label = path.basename(doc.fileName);
+        const { key, label, isDirty } = entry;
         const isActive = entry === selected;
         const tab = previousTabs.get(key);
         previousTabs.delete(key);
         if (!tab) {
           const opened = readonlyHandle(
             {
-              input: new api.TabInputText(doc.uri),
+              input: entry.input(),
               label,
               isActive,
-              isDirty: doc.isDirty,
+              isDirty,
               isPinned: true,
               isPreview: false,
               group,
             },
             tabModels,
           );
+          tabModels.get(opened).key = key;
           tabs.opened.push(opened);
           return opened;
         }
         if (
           tab.label !== label ||
           tab.isActive !== isActive ||
-          tab.isDirty !== doc.isDirty ||
+          tab.isDirty !== isDirty ||
           tab.group !== group
         ) {
           Object.assign(tabModels.get(tab), {
             label,
             isActive,
-            isDirty: doc.isDirty,
+            isDirty,
             group,
           });
           tabs.changed.add(tab);
@@ -1262,7 +1261,7 @@ module.exports = function installRuntime(api, host) {
         );
         if (!requested.length) return true;
         return request("closeTabs", {
-          tabs: [...new Set(requested.map((tab) => tab.input.uri.toString()))],
+          tabs: [...new Set(requested.map((tab) => tabModels.get(tab).key))],
           preserveFocus: !!preserveFocus,
         });
       },
@@ -1844,6 +1843,9 @@ module.exports = function installRuntime(api, host) {
             path.basename(uri.path),
             {},
             entry.ext,
+            "panel",
+            undefined,
+            { viewType: args[1], resourceUri: uri.toString() },
           );
           await (
             entry.provider.resolveCustomEditor ||
@@ -2997,12 +2999,7 @@ module.exports = function installRuntime(api, host) {
       );
     }
   }
-  class TabInputCustom {
-    constructor(uri, viewType) {
-      Object.assign(this, { uri, viewType });
-    }
-  }
-  Object.assign(api, { NotebookCellOutputItem, TabInputCustom });
+  Object.assign(api, { NotebookCellOutputItem });
   const runtime = {
     request,
     secrets(ext) {
@@ -3159,6 +3156,8 @@ module.exports = function installRuntime(api, host) {
       },
       editorState({
         documents: values = [],
+        webviewTabs = [],
+        activeTabKey,
         activeUri,
         selections,
         themeKind,
@@ -3205,7 +3204,29 @@ module.exports = function installRuntime(api, host) {
         activeEditor = editors.find(
           (e) => e.document.uri.toString() === activeKey,
         );
-        updateTabs(snapshots, activeKey);
+        const tabSnapshots = [
+          ...snapshots.map(({ doc, value }, index) => ({
+            key: doc.uri.toString(),
+            label: path.basename(doc.fileName),
+            isDirty: doc.isDirty,
+            visible: value.visible !== false,
+            column: value.tabColumn,
+            order: value.tabOrder ?? index,
+            input: () => new api.TabInputText(doc.uri),
+          })),
+          ...webviewTabs.map((tab) => ({
+            ...tab,
+            isDirty: false,
+            input: () =>
+              tab.resourceUri
+                ? new api.TabInputCustom(
+                    Uri.parse(tab.resourceUri),
+                    tab.viewType,
+                  )
+                : new api.TabInputWebview(tab.viewType),
+          })),
+        ].sort((a, b) => a.order - b.order);
+        updateTabs(tabSnapshots, activeTabKey ?? activeKey);
         if (old !== activeEditor)
           event("window.onDidChangeActiveTextEditor").fire(activeEditor);
         if (!sameSequence(previous, editors))

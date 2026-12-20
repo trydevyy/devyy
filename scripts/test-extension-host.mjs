@@ -3216,12 +3216,32 @@ test(
       "placement",
       { activationEvents: ["onStartupFinished"] },
       `
-    const v = require('vscode'); let panel;
+    const v = require('vscode'); let panel, firstTab;
+    const changes = [];
     exports.activate = () => {
+      v.window.tabGroups.onDidChangeTabs(event =>
+        changes.push([event.opened.length, event.changed.length, event.closed.length]));
       v.commands.registerCommand('placement.panel', () => {
         panel = v.window.createWebviewPanel('preview', 'Preview', { viewColumn: 2, preserveFocus: true }, { enableScripts: true });
         panel.webview.html = '<h1>Preview</h1>';
-        return { column: panel.viewColumn, visible: panel.visible };
+        return { column: panel.viewColumn, visible: panel.visible, viewType: panel.viewType };
+      });
+      v.commands.registerCommand('placement.tabs', () => {
+        const { activeTab } = v.window.tabGroups.activeTabGroup;
+        const sameHandle = firstTab === activeTab;
+        firstTab ??= activeTab;
+        return {
+          label: activeTab?.label, viewType: activeTab?.input.viewType,
+          webview: activeTab?.input instanceof v.TabInputWebview,
+          custom: activeTab?.input instanceof v.TabInputCustom,
+          resource: activeTab?.input.uri?.toString(),
+          sameHandle, changes: changes.splice(0),
+        };
+      });
+      v.commands.registerCommand('placement.close', () => v.window.tabGroups.close(firstTab, true));
+      v.window.registerCustomEditorProvider('preview.custom', {
+        openCustomDocument: uri => ({ uri, dispose() {} }),
+        resolveCustomEditor: (_doc, panel) => { panel.webview.html = '<h1>Custom</h1>'; },
       });
       v.commands.registerCommand('placement.reveal', () => panel.reveal(1, false));
       v.commands.registerCommand('placement.settings', async () => {
@@ -3239,6 +3259,7 @@ test(
     assert.deepEqual(await f.request("command", { id: "placement.panel" }), {
       column: 2,
       visible: true,
+      viewType: "preview",
     });
     const panel = f.events.find(
       (e) => e.event === "webview" && e.payload.title === "Preview",
@@ -3246,6 +3267,73 @@ test(
     assert.equal(panel.viewKind, "panel");
     assert.equal(panel.viewColumn, 2);
     assert.equal(panel.preserveFocus, true);
+    assert.equal(panel.viewType, "preview");
+    const input = {
+      key: "devyy:webview:" + panel.id,
+      label: panel.title,
+      viewType: panel.viewType,
+      order: 0,
+    };
+    const reportTabs = (inputs, active = inputs[0]?.key) =>
+      f.request("editorState", { webviewTabs: inputs, activeTabKey: active });
+    await reportTabs([input]);
+    assert.deepEqual(await f.request("command", { id: "placement.tabs" }), {
+      label: "Preview",
+      viewType: "preview",
+      webview: true,
+      custom: false,
+      sameHandle: false,
+      changes: [[1, 0, 0]],
+    });
+    await reportTabs([{ ...input, label: "Renamed" }]);
+    await reportTabs([{ ...input, label: "Renamed" }]);
+    assert.deepEqual(await f.request("command", { id: "placement.tabs" }), {
+      label: "Renamed",
+      viewType: "preview",
+      webview: true,
+      custom: false,
+      sameHandle: true,
+      changes: [[0, 1, 0]],
+    });
+    const closing = f.request("command", { id: "placement.close" });
+    const close = await waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" && payload.method === "closeTabs",
+    );
+    assert.deepEqual(close.params, { tabs: [input.key], preserveFocus: true });
+    await reportTabs([]);
+    await f.request("workbenchResponse", { id: close.id, result: true });
+    assert.equal(await closing, true);
+    await f.request("command", {
+      id: "vscode.openWith",
+      args: ["file:///example.custom", "preview.custom"],
+    });
+    const customPanel = f.events.find(
+      (e) => e.event === "webview" && e.payload.viewType === "preview.custom",
+    ).payload;
+    assert.equal(customPanel.resourceUri, "file:///example.custom");
+    await reportTabs([
+      {
+        ...input,
+        key: "devyy:webview:" + customPanel.id,
+        label: customPanel.title,
+        viewType: customPanel.viewType,
+        resourceUri: customPanel.resourceUri,
+      },
+    ]);
+    assert.deepEqual(await f.request("command", { id: "placement.tabs" }), {
+      label: "example.custom",
+      viewType: "preview.custom",
+      webview: false,
+      custom: true,
+      resource: "file:///example.custom",
+      sameHandle: false,
+      changes: [
+        [0, 0, 1],
+        [1, 0, 0],
+      ],
+    });
     await f.request("command", { id: "placement.reveal" });
     assert.ok(
       f.events.some(

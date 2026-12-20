@@ -212,6 +212,10 @@ While Devyy exposes `TextEditor`, `TextDocument`, and `TextEditorEdit` across th
   - _Devyy Integration_: Applies scroll effects to the requested visible editor. Supports nearest, center, center-if-outside, and top positioning while preserving the selection and focus.
   - _Impact_: "Go to Symbol", "Go to Line", test runner jump-to-failure, and search result navigation.
 
+- **Editor Tab Inputs (`window.tabGroups`)**:
+  - _Devyy Integration_: Editor tabs expose text, extension webview, and custom-editor inputs. Webview titles and focus update existing handles, and tab-group close requests use the same path as closing through the workbench.
+  - _Devyy Gaps_: Report diff and notebook inputs, complete panel column placement, and expand custom-editor document lifecycle coverage.
+
 ### 2. Language Features & LSP Workbench UI
 
 Devyy connects native and extension-provided Language Servers over stdio, IPC, pipes, and sockets, and provides completions, hover, definitions, and formatting. The following language UX surfaces remain to be wired into the editor:

@@ -123,6 +123,7 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               hostEvent("webview", {
                 id: "fixture.panel",
                 title: "Fixture panel",
+                viewType: "fixture.preview",
                 extension: extension.id,
                 enableScripts: true,
                 html: `<body data-vscode-context='{"webviewSection":"chat"}'><h2>Fixture panel</h2><input aria-label="Keep state" value="Initial"><button id="ping">Send message</button><button id="burst">Send burst</button><button id="binary">Send binary</button><button id="prompt">Ask for input</button><output id="reply">Ready</output><script>const api=acquireVsCodeApi();document.querySelector('#ping').onclick=()=>api.postMessage({ping:'hello'});document.querySelector('#burst').onclick=()=>{for(let order=0;order<3;order++)api.postMessage({order})};document.querySelector('#binary').onclick=()=>api.postMessage({binary:new Uint8Array([7,9])});document.querySelector('#prompt').onclick=()=>api.postMessage({prompt:true});window.addEventListener('message',event=>{if(event.data?.reply)document.querySelector('#reply').textContent=event.data.reply;if(event.data?.binary)document.body.dataset.binary=String(event.data.binary instanceof Uint8Array&&event.data.binary[1]===9)});try{parent.document.body;document.body.dataset.isolation='unsafe'}catch{document.body.dataset.isolation='sandboxed'}</script></body>`,
@@ -309,7 +310,49 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   expect(await page.locator("iframe").getAttribute("sandbox")).toBe(
     "allow-scripts",
   );
-  await page.getByRole("button", { name: "Close Fixture panel" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const requests = (
+          window as unknown as {
+            runtimeRequests: {
+              method: string;
+              params: Record<string, unknown>;
+            }[];
+          }
+        ).runtimeRequests;
+        return requests.filter(({ method }) => method === "editorState").at(-1)
+          ?.params;
+      }),
+    )
+    .toMatchObject({
+      activeTabKey: "devyy:webview:fixture.panel",
+      webviewTabs: [
+        {
+          key: "devyy:webview:fixture.panel",
+          label: "Fixture panel",
+          viewType: "fixture.preview",
+        },
+      ],
+    });
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("devyy-extension-event", {
+        detail: {
+          event: "workbenchRequest",
+          payload: {
+            id: "fixture.closeTab",
+            extension: "fixture.runtime",
+            method: "closeTabs",
+            params: {
+              tabs: ["devyy:webview:fixture.panel"],
+              preserveFocus: true,
+            },
+          },
+        },
+      }),
+    ),
+  );
   await expect(panel).toHaveCount(0);
   await page.keyboard.press(`${mod}+Shift+p`);
   await page
