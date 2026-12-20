@@ -477,6 +477,7 @@ pub async fn extension_host_request(
         "notebookStructure",
         "notebookSave",
         "notebookRun",
+        "workspaceEditHistory",
         "documentWillSave",
         "documentSaved",
         "readDocument",

@@ -279,6 +279,7 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
               if (params.relocate) return files;
               return !files.some(({ uri }) => uri === "file:///missing.txt");
             }
+            if (method === "workspaceEditHistory") return true;
           }
           return null;
         },
@@ -847,6 +848,38 @@ test("extension icons, native views, trees, commands and sandboxed webviews use 
   await expect.poll(editResponse).toBe(true);
   await expect.poll(fileCalls).toBe(2);
   await expect(mixedText).toHaveText("updated");
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("devyy-extension-event", {
+        detail: {
+          event: "workspaceHistory",
+          payload: { undo: ["memory:/mixed.txt"], redo: [] },
+        },
+      }),
+    ),
+  );
+  await mixedText.press(`${mod}+z`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              runtimeRequests: {
+                method: string;
+                params: Record<string, unknown>;
+              }[];
+            }
+          ).runtimeRequests.find(
+            ({ method }) => method === "workspaceEditHistory",
+          )?.params,
+      ),
+    )
+    .toEqual({
+      direction: "undo",
+      uri: "memory:/mixed.txt",
+      activeText: "updated",
+    });
   await page.getByRole("tab", { name: "sample.cells" }).click();
   await expect(
     notebookEditor.getByRole("textbox", { name: "Cell 3 source" }),

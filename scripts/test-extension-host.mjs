@@ -3521,6 +3521,17 @@ test("notebook and diff tabs expose their resources and close targets", async (t
         else edit.deleteFile(v.Uri.parse(from));
         return v.workspace.applyEdit(edit);
       });
+      v.commands.registerCommand('tabs.unified', async () => {
+        const doc = initialCell.notebook;
+        const uri = v.Uri.joinPath(v.workspace.workspaceFolders[0].uri, 'unified.txt');
+        const edit = new v.WorkspaceEdit();
+        edit.createFile(uri);
+        edit.insert(uri, new v.Position(0, 0), 'workspace text');
+        edit.set(doc.uri, [v.NotebookEdit.insertCells(0, [
+          new v.NotebookCellData(v.NotebookCellKind.Markup, 'workspace cell', 'markdown'),
+        ])]);
+        return v.workspace.applyEdit(edit);
+      });
       v.commands.registerCommand('tabs.inspect', () => {
         const tab = v.window.tabGroups.activeTabGroup.activeTab;
         const input = tab?.input;
@@ -3896,6 +3907,80 @@ test("notebook and diff tabs expose their resources and close targets", async (t
   await f.request("notebookSave", identity);
   await report({ notebookTabs: [tab], activeTabKey: tab.key });
   await command("tabs.inspect");
+  const unifiedFile = path.join(f.root, "unified.txt");
+  const unifiedUri = pathToFileURL(unifiedFile).href;
+  const beforeUnified = cellsInWorkbench().map(({ id }) => id);
+  const unified = command("tabs.unified");
+  const unifiedTextRequest = (replay, textBefore) =>
+    waitForHostEvent(
+      f,
+      ({ event, payload }) =>
+        event === "workbenchRequest" &&
+        payload.method === "applyEdit" &&
+        !!payload.params.historyReplay === replay &&
+        payload.params.documents.some(
+          (change) =>
+            change.uri === unifiedUri && change.textBefore === textBefore,
+        ),
+    );
+  const applyingUnified = await unifiedTextRequest(false, "");
+  assert.equal(await readFile(unifiedFile, "utf8"), "");
+  await reply(applyingUnified, true);
+  assert.equal(await unified, true);
+  assert.equal(cellsInWorkbench()[0].text, "workspace cell");
+  assert.equal(await command("tabs.read", [unifiedUri]), "workspace text");
+  await writeFile(unifiedFile, "external change");
+  assert.equal(
+    await f.request("workspaceEditHistory", { direction: "undo" }),
+    false,
+  );
+  assert.equal(cellsInWorkbench()[0].text, "workspace cell");
+  assert.equal(await command("tabs.read", [unifiedUri]), "workspace text");
+  await writeFile(unifiedFile, "");
+  const undoUnified = f.request("workspaceEditHistory", {
+    direction: "undo",
+    uri: notebook.uri,
+  });
+  const undoText = await Promise.race([
+    unifiedTextRequest(true, "workspace text"),
+    undoUnified,
+  ]);
+  assert.equal(
+    typeof undoText,
+    "object",
+    JSON.stringify(f.events.filter(({ event }) => event === "output").at(-1)),
+  );
+  await reply(undoText, true);
+  const undoFile = await waitForHostEvent(
+    f,
+    ({ event, payload }) =>
+      event === "workbenchRequest" &&
+      payload.method === "workspaceResourceOperation" &&
+      payload.params.historyReplay &&
+      payload.params.changes.some(({ from }) => from === unifiedUri),
+  );
+  const removed = await f.request("fileOperations", {
+    files: [undoFile.params.operation],
+    reportApplied: true,
+    relocate: true,
+    expectedChanges: undoFile.params.changes,
+  });
+  await reply(undoFile, removed);
+  assert.equal(await undoUnified, true);
+  assert.deepEqual(
+    cellsInWorkbench().map(({ id }) => id),
+    beforeUnified,
+  );
+  await assert.rejects(readFile(unifiedFile), { code: "ENOENT" });
+  const redoUnified = f.request("workspaceEditHistory", {
+    direction: "redo",
+    uri: notebook.uri,
+  });
+  await reply(await unifiedTextRequest(true, ""), true);
+  assert.equal(await redoUnified, true);
+  assert.equal(await command("tabs.read", [unifiedUri]), "workspace text");
+  assert.equal(cellsInWorkbench()[0].text, "workspace cell");
+  await f.request("notebookSave", identity);
   const diff = command("tabs.diff", [left, right]);
   const diffRequest = await next("diff");
   assert.equal(diffRequest.params.notebookType, "fixture-cells");

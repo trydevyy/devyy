@@ -26,6 +26,7 @@
 - Notebook workspace edits can also create, rename, or delete separate files. A file operation failure stops the remaining operations and leaves the notebook and text buffers unchanged.
 - Workspace edits can create a resource and then edit it, or rename a closed resource and edit it at the destination. This includes text edits and notebook structure changes.
 - Workspace edits can rename or delete live text and notebook documents. Renames carry unsaved contents to the destination, and deletions ask before discarding unsaved changes.
+- Undo and redo supported extension workspace edits as a group across local files, text buffers, and notebook cells. Devyy checks for external file changes before replaying the group.
 
 ## v0.5.0 (2026-12-20)
 

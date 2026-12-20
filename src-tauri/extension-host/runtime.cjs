@@ -62,19 +62,42 @@ module.exports = function installRuntime(api, host) {
       emit("workbenchRequest", { id, method, params, extension: ext.id });
     });
   }
-  async function applyEdits(params, token) {
+  const workspaceUndo = [],
+    workspaceRedo = [],
+    workspaceJournals = new Map();
+  let replayingWorkspaceEdit = false;
+  async function applyEdits(params, token, journal) {
+    if (journal)
+      for (const { uri } of params.documents)
+        if (!documents.has(uri)) await openDocument(Uri.parse(uri));
     const before = new Map(
       params.documents.map((change) => [
         change.uri,
         documents.get(change.uri)?.getText(),
       ]),
     );
-    const applied = await request("applyEdit", params, token);
+    const applied = await request(
+      "applyEdit",
+      {
+        ...params,
+        ...(journal
+          ? {
+              documents: params.documents.map((change) => ({
+                ...change,
+                textBefore: change.textBefore ?? before.get(change.uri),
+              })),
+            }
+          : {}),
+        ...(journal ? { historyId: journal.id } : {}),
+      },
+      token,
+    );
+    const recorded = [];
     if (applied)
       for (const change of params.documents) {
         const doc = documents.get(change.uri),
           text = before.get(change.uri);
-        if (!doc || text === undefined || doc.getText() !== text) continue;
+        if (!doc || text === undefined) continue;
         const edits = change.edits
           .filter((edit) => edit.range)
           .map((edit, index) => ({
@@ -98,6 +121,13 @@ module.exports = function installRuntime(api, host) {
           next = next.slice(0, edit.from) + edit.text + next.slice(edit.to);
         const eol = change.edits.find((edit) => edit.newEol)?.newEol;
         if (eol) next = next.replace(/\r?\n/g, eol === 2 ? "\r\n" : "\n");
+        if (doc.getText() !== text && doc.getText() !== next) {
+          if (journal) journal.valid = false;
+          continue;
+        }
+        if (text !== next)
+          recorded.push({ uri: change.uri, before: text, after: next });
+        if (doc.getText() === next) continue;
         updateDocument({
           uri: change.uri,
           text: next,
@@ -106,6 +136,8 @@ module.exports = function installRuntime(api, host) {
           incremental: { before: text, transactions: [{ changes: edits }] },
         });
       }
+    if (journal && recorded.length)
+      journal.steps.push({ kind: "text", changes: recorded });
     return applied;
   }
   function register(map, key, value) {
@@ -911,11 +943,15 @@ module.exports = function installRuntime(api, host) {
     }
     return plans;
   }
-  function commitNotebookWorkspaceEdit(plans, sources) {
+  function commitNotebookWorkspaceEdit(plans, sources, journal) {
     const transactions = new Map();
     const transactionFor = (notebook) => {
       if (!transactions.has(notebook))
-        transactions.set(notebook, { contentChanges: [], cellChanges: [] });
+        transactions.set(notebook, {
+          contentChanges: [],
+          cellChanges: [],
+          sources: [],
+        });
       return transactions.get(notebook);
     };
     for (const { notebook, ordered } of plans) {
@@ -939,11 +975,13 @@ module.exports = function installRuntime(api, host) {
         });
       }
     }
-    for (const { cell, textBefore, text, changes } of sources) {
+    for (const { cell, textBefore, text, changes, revision } of sources) {
       if (text === textBefore) continue;
       const { notebook, document } = cell;
       const { revisions } = notebookState.get(notebook);
-      revisions.set(cell, (revisions.get(cell) ?? 0) + 1);
+      const beforeRevision = revisions.get(cell) ?? 0;
+      const afterRevision = revision ?? beforeRevision + 1;
+      revisions.set(cell, afterRevision);
       notebook.isDirty = true;
       updateDocument({
         uri: document.uri.toString(),
@@ -952,8 +990,19 @@ module.exports = function installRuntime(api, host) {
         incremental: { before: textBefore, transactions: [{ changes }] },
       });
       transactionFor(notebook).cellChanges.push({ cell, document });
+      transactionFor(notebook).sources.push({
+        cell,
+        before: textBefore,
+        after: text,
+        beforeRevision,
+        afterRevision,
+        outputs: cell.outputs,
+      });
     }
-    for (const [notebook, { contentChanges, cellChanges }] of transactions)
+    for (const [
+      notebook,
+      { contentChanges, cellChanges, sources: cellSources },
+    ] of transactions) {
       publishNotebookStructure(
         notebook,
         contentChanges,
@@ -962,6 +1011,27 @@ module.exports = function installRuntime(api, host) {
         contentChanges.length > 0,
         cellChanges,
       );
+      if (journal) {
+        const state = notebookState.get(notebook);
+        const structure = contentChanges.length ? state.undo.at(-1) : undefined;
+        const cellSnapshots = new Map(
+          contentChanges.flatMap(({ addedCells, removedCells }) =>
+            [...addedCells, ...removedCells].map((cell) => [
+              cell,
+              { text: cell.document.getText(), outputs: cell.outputs },
+            ]),
+          ),
+        );
+        journal.steps.push({
+          kind: "notebook",
+          notebook,
+          structure,
+          priorStructure: state.undo.at(-1),
+          sources: cellSources,
+          cellSnapshots,
+        });
+      }
+    }
   }
   function prepareNotebookSource(cell, edits) {
     const { document } = cell;
@@ -1102,7 +1172,312 @@ module.exports = function installRuntime(api, host) {
   const isNotebookEdit = ([uri, edits]) =>
     uri.scheme === "vscode-notebook-cell" ||
     edits.some((entry) => entry instanceof api.NotebookEdit);
-  async function applyOrderedWorkspaceEdit(edit) {
+  async function workspaceFileSnapshot(uri) {
+    if (uri.scheme !== "file")
+      throw new Error("Workspace history requires local files.");
+    try {
+      const stat = await fs.promises.lstat(uri.fsPath);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024)
+        throw new Error("Resource exceeds workspace history limits.");
+      return (await fs.promises.readFile(uri.fsPath)).toString("base64");
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  async function captureFileHistory(journal, op) {
+    if (!journal?.valid) return;
+    try {
+      const from = Uri.revive(op.kind === "rename" ? op.oldUri : op.uri);
+      const to = op.kind === "rename" ? Uri.revive(op.newUri) : undefined;
+      const before = await workspaceFileSnapshot(from);
+      journal.diskBytes = (journal.diskBytes ?? 0) + (before?.length ?? 0);
+      if (
+        journal.diskBytes > 8 * 1024 * 1024 ||
+        (to &&
+          (before === null || (await workspaceFileSnapshot(to)) !== null)) ||
+        (op.kind === "create" && before !== null) ||
+        (op.kind === "delete" &&
+          (before === null || liveResourceChanges(op).length))
+      )
+        throw new Error("This file operation cannot be replayed safely.");
+      return { kind: "file", op, from, to, before };
+    } catch {
+      journal.valid = false;
+    }
+  }
+  function workspaceHistoryUris(entry) {
+    return [
+      ...new Set(
+        (entry?.steps ?? []).flatMap((step) =>
+          step.kind === "file"
+            ? [step.from.toString(), ...(step.to ? [step.to.toString()] : [])]
+            : step.kind === "notebook"
+              ? [step.notebook.uri.toString()]
+              : step.changes.map(({ uri }) => uri),
+        ),
+      ),
+    ];
+  }
+  function publishWorkspaceHistory() {
+    emit("workspaceHistory", {
+      undo: workspaceHistoryUris(workspaceUndo.at(-1)),
+      redo: workspaceHistoryUris(workspaceRedo.at(-1)),
+    });
+  }
+  async function runWorkspaceResourceOperation(
+    operation,
+    historyId,
+    historyReplay = false,
+  ) {
+    const changes = liveResourceChanges(operation);
+    if (changes.length) {
+      if (
+        operation.kind === "create" ||
+        changes.some(
+          ({ from, to }) =>
+            to &&
+            to !== from &&
+            (notebookDocuments.has(to) ||
+              managedUris.has(to) ||
+              documents.get(to)?.isDirty),
+        )
+      )
+        return false;
+      return request("workspaceResourceOperation", {
+        operation,
+        changes,
+        historyId,
+        historyReplay,
+        ...(historyReplay
+          ? {
+              historyText: changes.map(({ from }) => ({
+                uri: from,
+                text: documents.get(from)?.getText(),
+              })),
+            }
+          : {}),
+      });
+    }
+    if (
+      [
+        ...notebookDocuments.keys(),
+        ...managedUris,
+        ...[...documents].filter(([, doc]) => doc.isDirty).map(([uri]) => uri),
+      ].some((uri) => fileOperationTouches(operation, Uri.parse(uri)))
+    )
+      return false;
+    return runtime.methods.fileOperations({
+      files: [operation],
+      reportApplied: true,
+      historyId,
+    });
+  }
+  function workspaceFileTransition({ from, to, before, op }, undoing) {
+    const after = op.kind === "create" ? (op.contents ?? "") : null;
+    return [
+      {
+        uri: from,
+        expected: undoing ? after : before,
+        next: undoing ? before : after,
+      },
+      ...(to
+        ? [
+            {
+              uri: to,
+              expected: undoing ? before : null,
+              next: undoing ? null : before,
+            },
+          ]
+        : []),
+    ];
+  }
+  async function replayWorkspaceStep(step, undoing) {
+    if (step.kind === "file") {
+      const { from, to, before, op } = step;
+      const transitions = workspaceFileTransition(step, undoing);
+      for (const { uri, expected } of transitions)
+        if ((await workspaceFileSnapshot(uri)) !== expected) return false;
+      const operation = !undoing
+        ? op
+        : to
+          ? { kind: "rename", oldUri: to, newUri: from }
+          : op.kind === "create"
+            ? { kind: "delete", uri: from }
+            : { kind: "create", uri: from, contents: before };
+      if (operation.kind === "delete") {
+        const doc = documents.get(from.toString());
+        const notebook = notebookDocuments.get(from.toString());
+        if (
+          notebook?.isDirty ||
+          (doc &&
+            doc.getText() !==
+              Buffer.from(transitions[0].expected ?? "", "base64").toString(
+                "utf8",
+              ))
+        )
+          return false;
+      }
+      const applied = await runWorkspaceResourceOperation(
+        operation,
+        undefined,
+        true,
+      );
+      return Array.isArray(applied) && applied.length === 1;
+    }
+    if (step.kind === "text") {
+      const changes = [];
+      for (const { uri, before, after } of step.changes) {
+        const doc = await openDocument(Uri.parse(uri));
+        const expected = undoing ? after : before;
+        if (doc.getText() !== expected) return false;
+        changes.push({
+          uri,
+          textBefore: expected,
+          edits: [
+            api.TextEdit.replace(
+              new Range(new Position(0, 0), doc.positionAt(expected.length)),
+              undoing ? before : after,
+            ),
+          ],
+        });
+      }
+      return applyEdits({ documents: changes, historyReplay: true });
+    }
+    const { notebook, structure, sources, cellSnapshots } = step;
+    if (notebook.isClosed) return false;
+    const state = notebookState.get(notebook);
+    if (
+      structure &&
+      ((undoing ? state.undo : state.redo).at(-1) !== structure ||
+        [...cellSnapshots].some(
+          ([cell, { text, outputs }]) =>
+            cell.document.getText() !== text || cell.outputs !== outputs,
+        ))
+    )
+      return false;
+    const edits = sources.map(
+      ({ cell, before, after, beforeRevision, afterRevision, outputs }) => ({
+        cell,
+        textBefore: undoing ? after : before,
+        text: undoing ? before : after,
+        revision: undoing ? beforeRevision : afterRevision,
+        outputs,
+        changes: [],
+      }),
+    );
+    if (
+      edits.some(
+        ({ cell, textBefore, outputs }) =>
+          cell.document.isClosed ||
+          cell.document.getText() !== textBefore ||
+          cell.outputs !== outputs,
+      )
+    )
+      return false;
+    if (edits.length) {
+      const notebookEdits = edits.map(({ cell, textBefore, text }) => ({
+        ...notebookIdentity(notebook),
+        id: notebookCellId(cell),
+        textBefore,
+        text,
+      }));
+      if (
+        !(await request("applyEdit", {
+          documents: [],
+          notebookEdits,
+          historyReplay: true,
+        }))
+      )
+        return false;
+      commitNotebookWorkspaceEdit([], edits);
+    }
+    if (structure) replayNotebookStructure(notebook, undoing ? "undo" : "redo");
+    return true;
+  }
+  async function replayWorkspaceEdit(direction, uri, activeText) {
+    const undoing = direction === "undo";
+    const stack = undoing ? workspaceUndo : workspaceRedo;
+    const entry = stack.at(-1);
+    if (
+      !entry ||
+      (uri && !workspaceHistoryUris(entry).includes(documentKey(uri)))
+    )
+      return null;
+    const steps = undoing ? [...entry.steps].reverse() : entry.steps;
+    if (uri && typeof activeText === "string") {
+      let resource = documentKey(uri);
+      for (const step of steps) {
+        if (step.kind === "file" && step.to) {
+          const before = (undoing ? step.to : step.from).toString();
+          if (resource === before)
+            resource = (undoing ? step.from : step.to).toString();
+        }
+        if (step.kind !== "text") continue;
+        const change = step.changes.find((item) => item.uri === resource);
+        if (!change) continue;
+        if (activeText !== (undoing ? change.after : change.before))
+          return null;
+        break;
+      }
+    }
+    if (replayingWorkspaceEdit) return false;
+    replayingWorkspaceEdit = true;
+    const completed = [];
+    try {
+      try {
+        const simulated = new Map();
+        for (const step of steps) {
+          if (step.kind !== "file") continue;
+          for (const { uri, expected, next } of workspaceFileTransition(
+            step,
+            undoing,
+          )) {
+            const key = uri.toString();
+            const actual = simulated.has(key)
+              ? simulated.get(key)
+              : await workspaceFileSnapshot(uri);
+            if (actual !== expected)
+              throw new Error("An affected file changed on disk.");
+            simulated.set(key, next);
+          }
+        }
+        for (const step of steps) {
+          if (
+            !(await host.scope.run(entry.owner, () =>
+              replayWorkspaceStep(step, undoing),
+            ))
+          )
+            throw new Error(
+              `The ${step.kind} step no longer matches workspace history.`,
+            );
+          completed.push(step);
+        }
+      } catch (error) {
+        emit("output", {
+          level: "warn",
+          text: `Workspace history: ${error.message}`,
+        });
+        for (const step of completed.reverse())
+          if (
+            !(await host.scope
+              .run(entry.owner, () => replayWorkspaceStep(step, !undoing))
+              .catch(() => false))
+          ) {
+            stack.pop();
+            break;
+          }
+        return false;
+      }
+      stack.pop();
+      (undoing ? workspaceRedo : workspaceUndo).push(entry);
+      return true;
+    } finally {
+      replayingWorkspaceEdit = false;
+      publishWorkspaceHistory();
+    }
+  }
+  async function applyOrderedWorkspaceEdit(edit, journal) {
     const operations = [...edit.fileOperations];
     const groups = edit.editGroups.map((group) =>
       [...group.values()].filter(([, edits]) => edits.length),
@@ -1123,58 +1498,33 @@ module.exports = function installRuntime(api, host) {
           if (!isNotebookEdit([uri, edits]) && !documents.has(uri.toString()))
             await openDocument(uri);
         const applied = entries.some(isNotebookEdit)
-          ? await applyMixedNotebookEdit(entries, [])
-          : await applyEdits({
-              documents: entries.map(([uri, edits]) => ({
-                uri: uri.toString(),
-                edits,
-                textBefore: documents.get(uri.toString())?.getText(),
-              })),
-            });
+          ? await applyMixedNotebookEdit(entries, [], journal)
+          : await applyEdits(
+              {
+                documents: entries.map(([uri, edits]) => ({
+                  uri: uri.toString(),
+                  edits,
+                  textBefore: documents.get(uri.toString())?.getText(),
+                })),
+              },
+              undefined,
+              journal,
+            );
         if (!applied) return false;
       }
       const operation = operations[index];
       if (operation) {
-        const openResources = [
-          ...[...notebookDocuments.values()].map(({ uri }) => uri),
-          ...[...managedUris].map((uri) => Uri.parse(uri)),
-          ...[...documents.values()]
-            .filter(({ isDirty }) => isDirty)
-            .map(({ uri }) => uri),
-        ];
-        if (openResources.some((uri) => fileOperationTouches(operation, uri))) {
-          if (operation.kind === "create") return false;
-          const changes = liveResourceChanges(operation);
-          if (
-            !changes.length ||
-            changes.some(
-              ({ from, to }) =>
-                to !== from &&
-                to &&
-                (notebookDocuments.has(to) ||
-                  managedUris.has(to) ||
-                  documents.get(to)?.isDirty),
-            )
-          )
-            return false;
-          const applied = await request("workspaceResourceOperation", {
-            operation,
-            changes,
-          });
-          if (!Array.isArray(applied)) return false;
-          completed.push(...applied);
-          continue;
-        }
-        const applied = await runtime.methods.fileOperations({
-          files: [operation],
-          reportApplied: true,
-        });
+        const applied = await runWorkspaceResourceOperation(
+          operation,
+          journal?.id,
+        );
+        if (!Array.isArray(applied)) return false;
         completed.push(...applied);
       }
     }
     return true;
   }
-  async function applyMixedNotebookEdit(entries, files) {
+  async function applyMixedNotebookEdit(entries, files, journal) {
     const structures = [];
     const sources = [];
     const textDocuments = [];
@@ -1271,18 +1621,22 @@ module.exports = function installRuntime(api, host) {
             text,
           })),
         ];
-        const accepted = await applyEdits({
-          documents: textDocuments.map((change) => ({
-            ...change,
-            textBefore: documents.get(change.uri)?.getText(),
-          })),
-          notebookEdits,
-          notebookTargets: [...notebookTargets].map(notebookIdentity),
-          ...(files.length ? { files } : {}),
-        }).catch(() => false);
+        const accepted = await applyEdits(
+          {
+            documents: textDocuments.map((change) => ({
+              ...change,
+              textBefore: documents.get(change.uri)?.getText(),
+            })),
+            notebookEdits,
+            notebookTargets: [...notebookTargets].map(notebookIdentity),
+            ...(files.length ? { files } : {}),
+          },
+          undefined,
+          journal,
+        ).catch(() => false);
         if (!accepted) return false;
       }
-      commitNotebookWorkspaceEdit(plans, prepared);
+      commitNotebookWorkspaceEdit(plans, prepared, journal);
       return true;
     } finally {
       for (const notebook of notebooks) {
@@ -1832,30 +2186,80 @@ module.exports = function installRuntime(api, host) {
       return register(fileProviders, scheme, { provider, options, ext: own() });
     },
     async applyEdit(edit) {
+      if (replayingWorkspaceEdit) return false;
       const entries = edit.entries();
-      if (
-        edit.fileOperations.some(
-          (op) =>
-            (op.kind !== "create" && liveResourceChanges(op).length > 0) ||
-            entries.some(
-              ([uri, edits]) => edits.length && fileOperationTouches(op, uri),
-            ),
-        )
-      ) {
-        await Promise.resolve();
-        return applyOrderedWorkspaceEdit(edit).catch(() => false);
+      const journal =
+        edit.fileOperations.length && entries.some(([, edits]) => edits.length)
+          ? { id: String(++serial), owner: own(), steps: [], valid: true }
+          : undefined;
+      if (journal) workspaceJournals.set(journal.id, journal);
+      let success = false;
+      try {
+        if (
+          edit.fileOperations.some(
+            (op) =>
+              (op.kind !== "create" && liveResourceChanges(op).length > 0) ||
+              entries.some(
+                ([uri, edits]) => edits.length && fileOperationTouches(op, uri),
+              ),
+          )
+        ) {
+          await Promise.resolve();
+          return (success = await applyOrderedWorkspaceEdit(
+            edit,
+            journal,
+          ).catch(() => false));
+        }
+        if (entries.some(isNotebookEdit)) {
+          await Promise.resolve();
+          return (success = await applyMixedNotebookEdit(
+            entries,
+            edit.fileOperations,
+            journal,
+          ));
+        }
+        return (success = await applyEdits(
+          {
+            documents: entries.map(([uri, edits]) => ({
+              uri: uri.toString(),
+              edits,
+            })),
+            files: edit.fileOperations,
+          },
+          undefined,
+          journal,
+        ));
+      } finally {
+        if (journal) {
+          workspaceJournals.delete(journal.id);
+          const created = new Set();
+          for (const step of journal.steps) {
+            if (step.kind !== "file") continue;
+            if (step.op.kind === "create") created.add(step.from.toString());
+            if (step.to && created.delete(step.from.toString()))
+              created.add(step.to.toString());
+          }
+          if (
+            success &&
+            journal.valid &&
+            journal.steps.some(({ kind }) => kind === "file") &&
+            journal.steps.some(({ kind }) => kind !== "file") &&
+            !journal.steps.some(
+              (step) =>
+                step.kind === "notebook" &&
+                created.has(step.notebook.uri.toString()),
+            )
+          ) {
+            workspaceUndo.push(journal);
+            if (workspaceUndo.length > 10) workspaceUndo.shift();
+            workspaceRedo.length = 0;
+            publishWorkspaceHistory();
+          } else if (success && workspaceRedo.length) {
+            workspaceRedo.length = 0;
+            publishWorkspaceHistory();
+          }
+        }
       }
-      if (entries.some(isNotebookEdit)) {
-        await Promise.resolve();
-        return applyMixedNotebookEdit(entries, edit.fileOperations);
-      }
-      return applyEdits({
-        documents: entries.map(([uri, edits]) => ({
-          uri: uri.toString(),
-          edits,
-        })),
-        files: edit.fileOperations,
-      });
     },
     saveAll: () => request("saveAll"),
     save: (uri) => request("saveDocument", { uri: uri?.toString() }),
@@ -4181,6 +4585,7 @@ module.exports = function installRuntime(api, host) {
         reportApplied = false,
         relocate = false,
         expectedChanges,
+        historyId,
       }) {
         if (relocate && (files.length !== 1 || files[0].kind === "create"))
           throw new Error("Expected one rename or delete operation.");
@@ -4210,7 +4615,9 @@ module.exports = function installRuntime(api, host) {
         for (const state of notebooks) state.relocating = true;
         try {
           const applied = [];
-          const record = (operation) => {
+          const journal = workspaceJournals.get(historyId);
+          const record = (operation, step) => {
+            if (step) journal.steps.push(step);
             if (!reportApplied) return;
             if (operation.kind !== "delete") {
               const destination =
@@ -4240,14 +4647,19 @@ module.exports = function installRuntime(api, host) {
             applied.push(operation);
           };
           for (const op of files) {
+            const step = await captureFileHistory(journal, op);
             const revive = (u) => Uri.revive(u);
             if (op.kind === "create") {
               const u = revive(op.uri);
               const overwrite = op.options?.overwrite === true;
               try {
-                await api.workspace.fs.writeFile(u, Buffer.alloc(0), {
-                  overwrite,
-                });
+                await api.workspace.fs.writeFile(
+                  u,
+                  Buffer.from(op.contents ?? "", "base64"),
+                  {
+                    overwrite,
+                  },
+                );
               } catch (error) {
                 if (
                   !overwrite &&
@@ -4257,7 +4669,7 @@ module.exports = function installRuntime(api, host) {
                   continue;
                 throw error;
               }
-              record(op);
+              record(op, step);
               event("workspace.onDidCreateFiles").fire({ files: [u] });
             } else if (op.kind === "delete") {
               const u = revive(op.uri);
@@ -4271,7 +4683,7 @@ module.exports = function installRuntime(api, host) {
                   continue;
                 throw error;
               }
-              record(op);
+              record(op, step);
               event("workspace.onDidDeleteFiles").fire({ files: [u] });
             } else if (op.kind === "rename") {
               const oldUri = revive(op.oldUri),
@@ -4287,7 +4699,7 @@ module.exports = function installRuntime(api, host) {
                   continue;
                 throw error;
               }
-              record(op);
+              record(op, step);
               event("workspace.onDidRenameFiles").fire({
                 files: [{ oldUri, newUri }],
               });
@@ -4305,6 +4717,10 @@ module.exports = function installRuntime(api, host) {
         entry.cancel?.dispose();
         if (error) entry.reject(new Error(error));
         else entry.resolve(result);
+      },
+      workspaceEditHistory({ direction, uri, activeText }) {
+        if (direction !== "undo" && direction !== "redo") return false;
+        return replayWorkspaceEdit(direction, uri, activeText);
       },
       editorState({
         documents: values = [],
@@ -4529,8 +4945,26 @@ module.exports = function installRuntime(api, host) {
           focusId,
           ...notebookHistoryState(notebook),
         });
-        if (edit.kind === "undo" || edit.kind === "redo")
+        if (edit.kind === "undo" || edit.kind === "redo") {
+          const entry = (
+            edit.kind === "undo" ? workspaceUndo : workspaceRedo
+          ).at(-1);
+          const top = state[edit.kind].at(-1);
+          if (
+            entry?.steps.some(
+              (step) =>
+                step.kind === "notebook" &&
+                step.notebook === notebook &&
+                (step.structure
+                  ? step.structure === top
+                  : step.priorStructure === state.undo.at(-1)),
+            )
+          ) {
+            await replayWorkspaceEdit(edit.kind, uri);
+            return result(null);
+          }
           return result(replayNotebookStructure(notebook, edit.kind));
+        }
         if (edit.kind === "insert" && [1, 2].includes(edit.cellKind)) {
           const anchor =
             edit.after === undefined

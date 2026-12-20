@@ -57,7 +57,7 @@ import {
   type ReactNode,
 } from "react";
 import { EditorView } from "@codemirror/view";
-import { EditorSelection, type Transaction } from "@codemirror/state";
+import { EditorSelection, Transaction } from "@codemirror/state";
 import { insertEditorSnippet } from "./lib/editorSnippets";
 import { openSearchPanel } from "@codemirror/search";
 import { undo, redo, selectAll } from "@codemirror/commands";
@@ -818,6 +818,10 @@ export default function App() {
     activeRef = useRef(active),
     saveQueue = useRef(new Map<string, Promise<boolean>>());
   const notebookEdits = useRef(new Map<string, NotebookEdits>());
+  const workspaceHistory = useRef<{ undo: string[]; redo: string[] }>({
+    undo: [],
+    redo: [],
+  });
   const notebookStructureEdits = useRef(
     new Map<string, Promise<string | null>>(),
   );
@@ -2100,6 +2104,11 @@ export default function App() {
         );
         if (target) void closeTab(target.path, false);
       }
+      if (message.event === "workspaceHistory")
+        workspaceHistory.current = payload as {
+          undo: string[];
+          redo: string[];
+        };
       if (
         message.event === "notebookState" ||
         message.event === "notebookStructure"
@@ -2169,6 +2178,7 @@ export default function App() {
       }
     };
     const reset = () => {
+      workspaceHistory.current = { undo: [], redo: [] };
       notebookEdits.current.clear();
       notebookStructureEdits.current.clear();
       const activePath = activeRef.current;
@@ -2716,6 +2726,22 @@ export default function App() {
           ({ tab, to }) => !to && tabIsDirty(tab),
         );
         if (
+          p.historyReplay &&
+          dirtyDeletes.some(
+            ({ tab }) =>
+              !(
+                p.historyText as { uri: string; text?: string }[] | undefined
+              )?.some(
+                ({ uri, text }) =>
+                  pathFor(uri) === tab.path &&
+                  text === tab.content &&
+                  !tab.notebook,
+              ),
+          )
+        )
+          return false;
+        if (
+          !p.historyReplay &&
           dirtyDeletes.length &&
           !(await ask(
             "The extension's workspace edit will delete files with unsaved changes.",
@@ -2754,6 +2780,7 @@ export default function App() {
           reportApplied: true,
           relocate: true,
           expectedChanges: changes,
+          historyId: p.historyId,
         });
         if (!applied.length || root !== wsRef.current.root) return applied;
         for (const { tab, to } of sources) {
@@ -2975,7 +3002,10 @@ export default function App() {
         const notebookFileOperations = p.notebookEdits !== undefined && p.files;
         if (notebookFileOperations) {
           if (
-            !(await hostRequest("fileOperations", { files: p.files })) ||
+            !(await hostRequest("fileOperations", {
+              files: p.files,
+              historyId: p.historyId,
+            })) ||
             !validate()
           )
             return false;
@@ -2985,6 +3015,9 @@ export default function App() {
           if (view)
             view.dispatch({
               changes: { from: 0, to: view.state.doc.length, insert: text },
+              ...(p.historyReplay
+                ? { annotations: Transaction.addToHistory.of(false) }
+                : {}),
             });
           edit(tab.path, text);
         }
@@ -2995,7 +3028,10 @@ export default function App() {
         for (const [path, notebook] of notebookChanges)
           updateNotebookTab(path, notebook);
         if (p.files && !notebookFileOperations)
-          await hostRequest("fileOperations", { files: p.files });
+          await hostRequest("fileOperations", {
+            files: p.files,
+            historyId: p.historyId,
+          });
         publishExtensionState.current();
         return true;
       }
@@ -4824,6 +4860,45 @@ export default function App() {
       document.querySelector<HTMLElement>(".comparison-workspace .cm-editor");
     return element ? EditorView.findFromDOM(element) : null;
   }
+  async function runEditorHistory(direction: "undo" | "redo") {
+    if (document.activeElement?.matches("input,textarea")) {
+      document.execCommand(direction);
+      return;
+    }
+    if (!diffActive && tab?.notebook) {
+      await changeNotebookStructure(tab.path, { kind: direction });
+      return;
+    }
+    const view = activeEditorView();
+    const uri =
+      !diffActive &&
+      tab &&
+      (tab.extensionUri ??
+        (workspace.root !== "demo"
+          ? fileUri(workspace.root.replace(/[\\/]$/, "") + "/" + tab.path)
+          : undefined));
+    if (uri && workspaceHistory.current[direction].includes(uri)) {
+      try {
+        const result = await hostRequest<boolean | null>(
+          "workspaceEditHistory",
+          {
+            direction,
+            uri,
+            activeText: view?.state.sliceDoc(),
+          },
+        );
+        if (result === false)
+          notify(
+            "An affected resource changed. The workspace edit could not be replayed.",
+          );
+        if (result !== null) return;
+      } catch (error) {
+        notify(error);
+        return;
+      }
+    }
+    if (view) (direction === "undo" ? undo : redo)(view);
+  }
   const commandActions: Record<CommandId, () => void> = {
     files: () => setPalette("files"),
     "quick-open": () => setPalette("files"),
@@ -4929,26 +5004,8 @@ export default function App() {
     },
     "reset-layout": resetLayout,
     run: () => void run(),
-    undo: () => {
-      if (document.activeElement?.matches("input,textarea"))
-        document.execCommand("undo");
-      else if (!diffActive && tab?.notebook)
-        void changeNotebookStructure(tab.path, { kind: "undo" });
-      else {
-        const view = activeEditorView();
-        if (view) undo(view);
-      }
-    },
-    redo: () => {
-      if (document.activeElement?.matches("input,textarea"))
-        document.execCommand("redo");
-      else if (!diffActive && tab?.notebook)
-        void changeNotebookStructure(tab.path, { kind: "redo" });
-      else {
-        const view = activeEditorView();
-        if (view) redo(view);
-      }
-    },
+    undo: () => void runEditorHistory("undo"),
+    redo: () => void runEditorHistory("redo"),
     goto: () =>
       setDialog({
         title: "Go to line",
@@ -5053,6 +5110,21 @@ export default function App() {
       run: () => commandActionsRef.current[id]?.(),
     }));
     items.push(...extensionCommands);
+    for (const direction of ["undo", "redo"] as const)
+      items.push({
+        id: `workspace-history-${direction}`,
+        label:
+          direction === "undo" ? "Undo Workspace Edit" : "Redo Workspace Edit",
+        run: () => {
+          void hostRequest<boolean | null>("workspaceEditHistory", {
+            direction,
+          })
+            .then((result) => {
+              if (!result) notify("No workspace edit could be replayed.");
+            })
+            .catch(notify);
+        },
+      });
     return items;
   }, [bindings, extensionCommands]);
   commandRef.current = commands; // The palette re-scores its whole list whenever the items change. Building
