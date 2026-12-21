@@ -25,7 +25,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "lucide-react": "^1.94.0",
-    "motion": "^15.0.2",
+    "motion": "^15.0.3",
     "@crabnebula/tauri-plugin-drag": "2.1.0"
   },
   "devDependencies": {
