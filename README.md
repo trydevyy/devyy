@@ -1,12 +1,25 @@
-<p align="center"><img src="src-tauri/icons/128x128.png" width="96" height="96" alt="Devyy icon"></p>
+<div align="center">
 
-# Devyy
+<h1 align="center">
+  <img src="src-tauri/icons/128x128.png" width="50" height="50" align="absmiddle" alt="Devyy icon">&nbsp; Devyy
+</h1>
 
 **A focused desktop workspace for writing, running, and shipping code.**
 
 Open a folder and keep your editor, terminals, Git history, and AI tools within reach. Devyy runs on Windows, macOS, and Linux, and you can start with a local workspace as a guest.
 
+[![Release](https://img.shields.io/github/v/release/trydevyy/devyy?style=for-the-badge&logo=github&logoColor=white&labelColor=000000&color=ffffff&label=Release&include_prereleases)](https://github.com/trydevyy/devyy/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/trydevyy/devyy/total?style=for-the-badge&logo=github&logoColor=white&labelColor=000000&color=ffffff&label=Downloads)](https://github.com/trydevyy/devyy/releases)
+[![Stars](https://img.shields.io/github/stars/trydevyy/devyy?style=for-the-badge&logo=github&logoColor=white&labelColor=000000&color=ffffff&label=Stars)](https://github.com/trydevyy/devyy/stargazers)
+[![License](https://img.shields.io/badge/License-GPL--3.0--only-ffffff?style=for-the-badge&logo=gnu&logoColor=white&labelColor=000000)](LICENSE)
+
+[![Windows](https://img.shields.io/badge/Windows-000000?style=for-the-badge&logo=win&logoColor=ffffff)](https://github.com/trydevyy/devyy/releases)
+[![macOS](https://img.shields.io/badge/macOS-000000?style=for-the-badge&logo=apple&logoColor=ffffff)](https://github.com/trydevyy/devyy/releases)
+[![Linux](https://img.shields.io/badge/Linux-000000?style=for-the-badge&logo=linux&logoColor=ffffff)](https://github.com/trydevyy/devyy/releases)
+
 [**Download Devyy**](https://github.com/trydevyy/devyy/releases/latest) · [Features](#what-you-can-do) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+
+</div>
 
 ## Install Devyy
 
